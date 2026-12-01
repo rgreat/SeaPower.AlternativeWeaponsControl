@@ -23,7 +23,7 @@ namespace AlternativeWeaponsControl
         public static Action<string> Trace = s => { };
         public static Action<string> Warn = s => { };
 
-        enum Kind { Number, Bool, Lang, Pick, Action }
+        enum Kind { Number, Bool, Action }
 
         sealed class Field
         {
@@ -31,27 +31,49 @@ namespace AlternativeWeaponsControl
             public Kind Kind;
             public float Step, Min, Max;
             public Action Act;         // Kind.Action: what the button does
-            public string[] Options;   // Pick: the values of the setting (their texts are "pick.<value>")
         }
 
         static readonly List<Field> Fields = new List<Field>();
         static readonly List<string> Tabs = new List<string>();
         static string _curTab = "tabs.panel";
-        static string _curSub = "sub.general";   // the inner tab of "Accuracy"
+        /// <summary>The inner tabs of a tab (Guns: Targeting / Accuracy / Directors / Ammunition) and the one chosen in each.</summary>
+        static readonly Dictionary<string, string[]> TabSubs = new Dictionary<string, string[]>
+        {
+            { "tabs.guns", new[] { "sub.targeting", "sub.accuracy", "sub.directors", "sub.ammunition" } },
+        };
+        static readonly Dictionary<string, string> _curSubs = new Dictionary<string, string>();
+        static string CurSub(string tab) { string s; string[] all; if (_curSubs.TryGetValue(tab, out s)) return s; return TabSubs.TryGetValue(tab, out all) ? all[0] : null; }
 
-        /// <summary>The inner tab of a field (only the Fire Control tab has them): the director settings on their own, the rest together.</summary>
-        static string SubOf(Field f) { return f.Tab != "tabs.gunsAccuracy" ? null : f.Group == "grp.directors" ? "sub.directors" : "sub.general"; }
+        /// <summary>The inner tab of a field (null = the tab has none).</summary>
+        static string SubOf(Field f)
+        {
+            if (f.Tab == "tabs.guns") return f.Group == "grp.directors" || f.Group == "grp.fireControl" ? "sub.directors" : f.Group == "grp.gunTargets" ? "sub.targeting" : f.Group == "grp.ammoFix" || f.Group == "grp.ammoList" ? "sub.ammunition" : "sub.accuracy";
+            return null;
+        }
+        static string SubLabel(string s) { return s == "sub.directors" ? Loc.T("grp.directors") : s == "sub.ammunition" ? Loc.T("grp.ammoFix") : Loc.T(s); }
+        static bool SubChanged(string tab, string sub)
+        {
+            if (sub == "sub.ammunition" && tab == "tabs.guns" && AmmoListDirty()) return true;
+            foreach (var f in Fields) if (f.Tab == tab && SubOf(f) == sub && !Same(Get(f), Saved(f))) return true;
+            return false;
+        }
 
-        static UIElement SubBar()
+        static StackPanel _subBar; static string _subBarTab;
+        static UIElement SubBar(string tab)
         {
             var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0f, 0f, 0f, 6f) };
-            foreach (var sub in new[] { "sub.general", "sub.directors" })
+            _subBar = bar; _subBarTab = tab;
+            string cur = CurSub(tab);
+            foreach (var sub in TabSubs[tab])
             {
                 string s = sub;
-                bool sel = s == _curSub;
-                var b = new Border { Child = Text(s == "sub.directors" ? Loc.T("grp.directors") : Loc.T(s), sel ? CText : CDim, 12f), Padding = new Thickness(12f, 4f, 12f, 4f), Margin = new Thickness(0f, 0f, 4f, 0f),
+                bool sel = s == cur;
+                var sp = new StackPanel { Orientation = Orientation.Horizontal };
+                if (SubChanged(tab, s)) sp.Children.Add(new Ellipse { Width = 6f, Height = 6f, Fill = B(CWarn), Margin = new Thickness(0f, 0f, 6f, 0f), VerticalAlignment = VerticalAlignment.Center });
+                sp.Children.Add(Text(SubLabel(s), sel ? CText : CDim, 12f));
+                var b = new Border { Child = sp, Padding = new Thickness(12f, 4f, 12f, 4f), Margin = new Thickness(0f, 0f, 4f, 0f),
                                      Cursor = Cursors.Hand, Background = B(sel ? CBg : CCard), BorderBrush = B(sel ? CText : CLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f) };
-                b.MouseLeftButtonUp += (o, e) => { _curSub = s; Show(); };
+                b.MouseLeftButtonUp += (o, e) => { _curSubs[tab] = s; Show(); };
                 bar.Children.Add(b);
             }
             return bar;
@@ -72,7 +94,7 @@ namespace AlternativeWeaponsControl
 
         static SettingsWindow()
         {
-            const string T1 = "tabs.panel", T2 = "tabs.fire", TA = "tabs.ai", T3 = "tabs.guns", TG = "tabs.gunsAccuracy", T5 = "tabs.debug";
+            const string T1 = "tabs.panel", T2 = "tabs.engagement", T3 = "tabs.guns", TA = "tabs.ai", TG = T3, T5 = "tabs.debug";   // Engagement = the rules of attack and the SAM handling; the old "Accuracy" tab is in Guns
             Add(T1, "grp.panel", "UI/WeaponsTabGroundUnits", "Weapons tab for ground units", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/WeaponsTabAircraft", "Weapons tab for aircraft and helicopters", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/FireShowsZones", "Fire shows weapon arcs and range", "", Kind.Bool, 0, 0, 0, "game: off");
@@ -81,17 +103,16 @@ namespace AlternativeWeaponsControl
             Add(T1, "grp.panel", "UI/ClickVolume", "Click sound volume", "0..1 · 0 = no sound", Kind.Number, 0.1f, 0f, 1f);
             Add(T1, "grp.samButton", "UI/SamReadyButton", "SAM readiness button", "", Kind.Bool, 0, 0, 0);
             Add(T1, "grp.samButton", "UI/SamReadyMinutes", "SAM readiness limit", "1..60", Kind.Number, 1f, 1f, 60f, null, "UI/SamReadyButton");
-            Fields.Add(new Field { Tab = T2, Group = "grp.so", Key = "Fire/UncoveredWeapons", Label = "Weapons that no Standing Orders rule covers", Unit = "", Kind = Kind.Pick, Options = AwcPlugin.UncoveredNames, Game = "game: off" });
+            Add(T2, "grp.tightAir", "Fire/TightAirOwn", "On Tight by default: your and allied ships", "", Kind.Bool, 0, 0, 0, "game: varied");
             Add(T2, "grp.freeAir", "Fire/UnknownAirMinKnots", "Engage unidentified aircraft faster than", "kn", Kind.Number, 10f, 100f, 2000f);
             Add(T2, "grp.freeAir", "Fire/UnknownAirMaxNm", "Engage unidentified aircraft closer than", "nm", Kind.Number, 5f, 5f, 200f);
             Add(T2, "grp.freeAir", "Fire/UnknownAirDefaultOwn", "On Free by default: your and allied ships", "", Kind.Bool, 0, 0, 0);
             Add(T2, "grp.freeAir", "Fire/UnknownAirDefaultEnemy", "On Free by default: enemy AI ships", "", Kind.Bool, 0, 0, 0);
-            Add(T2, "grp.sam", "Ships/SamAutoCharge", "Charge SAMs when unknown aircraft approach", "", Kind.Bool, 0, 0, 0, "game: off");
-            Add(T2, "grp.sam", "Ships/SamAutoChargeRange", "Unknown aircraft distance to charge", "nm", Kind.Number, 5f, 5f, 200f, null, "Ships/SamAutoCharge");
-            Add(T2, "grp.sam", "Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T2, "grp.sam", "Fire/SamTightNezOnly", "On Tight: fire only in no-escape zone", "", Kind.Bool, 0, 0, 0, "game: off");
-            Add(T2, "grp.sam", "Ships/SamAnimFix", "Missile load / unload animation fix", "", Kind.Bool, 0, 0, 0, "game: off");
-            Add(T3, "grp.gunTargets", "Guns/RememberTargets", "Remember earlier targets", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(T2, "grp.sam", "Ships/SamAutoCharge", "Charge SAMs when aircraft approach", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(T2, "grp.sam", "Ships/SamAutoChargeRange", "Aircraft distance to charge", "nm", Kind.Number, 5f, 5f, 200f, null, "Ships/SamAutoCharge");
+            Add(T2, "grp.sam", "Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot", "", Kind.Bool, 0, 0, 0, "game: off");
+                        Add(T3, "grp.gunTargets", "Guns/RememberTargets", "Remember earlier targets", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/ClickEngagesAllGuns", "Click on a target: all guns", "", Kind.Bool, 0, 0, 0, "game: one ammunition");
             Add(T3, "grp.gunTargets", "Guns/PointFire", "Fire at a point of the map", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/EngageOutsideSector", "Engage targets outside the firing sector", "", Kind.Bool, 0, 0, 0, "game: off");
@@ -117,9 +138,12 @@ namespace AlternativeWeaponsControl
             Add(TA, "grp.targeting", "Fire/EngageByPlotRelation", "Disable AI cheating", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.ships", "Ships/NoRbuSurfaceChase", "No chasing surface targets with ASW mortars", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.ships", "Ships/NoAirChase", "No chasing air targets", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(TA, "grp.ships", "Fire/KeepOrdersUnseenTarget", "Orders wait for an unseen target", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(TA, "grp.ships", "Ships/LoadAnimationFix", "Load / unload animation fix", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.fighters", "Aircraft/GunsWhenMissilesOff", "Fighters: guns when missiles are off", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.fighters", "Aircraft/KeepClickedAirTarget", "Fighters: keep a clicked air target", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T5, "grp.diagnostics", "General/Debug", "Debug trace", "", Kind.Bool, 0, 0, 0);
+            Add(T5, "grp.diagnostics", "Debug/StandingOrdersInMainMenu", "Standing Orders in the main menu", "", Kind.Bool, 0, 0, 0);
             AddAction(T5, "grp.diagnostics", "Debug/ScreenshotTabs", "Screenshot all tabs now", StartShots);
         }
 
@@ -307,11 +331,13 @@ namespace AlternativeWeaponsControl
             }
             if (!string.IsNullOrEmpty(_f.Query)) { ShowFound(); UpdateStatus(); return; }
             string group = null;
-            if (_curTab == "tabs.gunsAccuracy") _body.Children.Add(SubBar());
+            string sub = CurSub(_curTab);
+            _subBar = null;
+            if (sub != null) _body.Children.Add(SubBar(_curTab));
             foreach (var f in Fields)
             {
                 if (f.Tab != _curTab || f.Group == "grp.ammoList" || !ParentOn(f)) continue;
-                if (_curTab == "tabs.gunsAccuracy" && SubOf(f) != _curSub) continue;
+                if (sub != null && SubOf(f) != sub) continue;
                 if (f.Group != group)
                 {
                     group = f.Group;
@@ -320,7 +346,7 @@ namespace AlternativeWeaponsControl
                 }
                 _body.Children.Add(Row(f));
             }
-            if (_curTab == "tabs.gunsAccuracy" && _curSub == "sub.general" && Flag("Guns/AmmunitionFix")) AmmoTable();
+            if (_curTab == "tabs.guns" && sub == "sub.ammunition" && Flag("Guns/AmmunitionFix")) AmmoTable();
             UpdateStatus();
         }
 
@@ -360,10 +386,21 @@ namespace AlternativeWeaponsControl
             _f.KeepScroll(_scroll, Show);
         }
 
-        static void RevertTab() { string t = _curTab; RevertWhere(x => x.Tab == t, t == "tabs.gunsAccuracy"); }
+        static void RevertTab() { string t = _curTab; RevertWhere(x => x.Tab == t, t == "tabs.guns"); }
 
         static void UpdateTabDots()
         {
+            string[] subs;
+            if (_subBar != null && _subBarTab != null && TabSubs.TryGetValue(_subBarTab, out subs))   // the dots of the inner tabs
+                for (int k = 0; k < subs.Length && k < _subBar.Children.Count; k++)
+                {
+                    var sb = _subBar.Children[k] as Border; var sp0 = sb == null ? null : sb.Child as StackPanel;
+                    if (sp0 == null) continue;
+                    bool has0 = sp0.Children.Count > 1, want0 = SubChanged(_subBarTab, subs[k]);
+                    if (has0 == want0) continue;
+                    if (want0) sp0.Children.Insert(0, new Ellipse { Width = 6f, Height = 6f, Fill = B(CWarn), Margin = new Thickness(0f, 0f, 6f, 0f), VerticalAlignment = VerticalAlignment.Center });
+                    else sp0.Children.RemoveAt(0);
+                }
             if (_tabBar == null) return;
             int i = 0;
             foreach (var t in Tabs)
@@ -381,7 +418,7 @@ namespace AlternativeWeaponsControl
 
         static bool TabChanged(string tab)
         {
-            if (tab == "tabs.gunsAccuracy" && AmmoListDirty()) return true;
+            if (tab == "tabs.guns" && AmmoListDirty()) return true;
             foreach (var f in Fields) if (f.Tab == tab && !Same(Get(f), Saved(f))) return true;
             return false;
         }
@@ -429,18 +466,18 @@ namespace AlternativeWeaponsControl
 
         sealed class ShotAdapter : IShotWindow
         {
-            string _tab0, _sub0;
-            public bool Begin() { if (_f.Root == null || _body == null || !_f.Root.IsVisible) return false; _tab0 = _curTab; _sub0 = _curSub; return true; }
+            string _tab0; Dictionary<string, string> _sub0;
+            public bool Begin() { if (_f.Root == null || _body == null || !_f.Root.IsVisible) return false; _tab0 = _curTab; _sub0 = new Dictionary<string, string>(_curSubs); return true; }
             public int TabCount { get { return Tabs.Count; } }
             public bool TabUsable(int tab) { return true; }
-            public int Pages(int tab) { return Tabs[tab] == "tabs.gunsAccuracy" ? 2 : 1; }   // the inner tabs of "Accuracy"
-            public void Show(int tab, int page) { _curTab = Tabs[tab]; if (_curTab == "tabs.gunsAccuracy") _curSub = page == 1 ? "sub.directors" : "sub.general"; SettingsWindow.Show(); }
-            public string Name(int tab, int page) { return Loc.T(Tabs[tab]) + (Tabs[tab] == "tabs.gunsAccuracy" ? "_p" + (page + 1) : ""); }
+            public int Pages(int tab) { string[] s; return TabSubs.TryGetValue(Tabs[tab], out s) ? s.Length : 1; }   // the inner tabs
+            public void Show(int tab, int page) { string[] s; _curTab = Tabs[tab]; if (TabSubs.TryGetValue(_curTab, out s)) _curSubs[_curTab] = s[page]; SettingsWindow.Show(); }
+            public string Name(int tab, int page) { return Loc.T(Tabs[tab]) + (TabSubs.ContainsKey(Tabs[tab]) ? "_p" + (page + 1) : ""); }
             public bool Rect(out float x, out float y, out float w, out float h) { return ShotFit.Rect(_f.Root, out x, out y, out w, out h); }
             public void FitMax() { _f.ClearHelp(); ShotFit.Max(_f.Root, _f.Move); }
             public void FitWidth() { ShotFit.Width(_f.Root, _body, _scroll, _f.Move, _f.ShotMinW); }
             public void FitHeight() { ShotFit.Height(_f.Root, _scroll, _f.Move, 420f); }
-            public void End() { _curTab = _tab0; _curSub = _sub0; ShotFit.Restore(_f.Root, _f.Move, _f.W, _f.H); SettingsWindow.Show(); }
+            public void End() { _curTab = _tab0; _curSubs.Clear(); foreach (var kv in _sub0) _curSubs[kv.Key] = kv.Value; ShotFit.Restore(_f.Root, _f.Move, _f.W, _f.H); SettingsWindow.Show(); }
         }
 
         static FrameworkElement Row(Field f)
@@ -462,15 +499,13 @@ namespace AlternativeWeaponsControl
             Action mark = () => { dot.Visibility = Same(Get(f), Saved(f)) ? Visibility.Hidden : Visibility.Visible; UpdateStatus(); UpdateTabDots(); };
             _marks.Add(mark);
             Action refresh;
-            var editor = f.Kind == Kind.Bool ? BoolEditor(f, mark, out refresh) : f.Kind == Kind.Lang ? LangEditor(f, mark, out refresh) : f.Kind == Kind.Pick ? PickEditor(f, mark, out refresh) : NumberEditor(f, mark, out refresh);
+            var editor = f.Kind == Kind.Bool ? BoolEditor(f, mark, out refresh) : NumberEditor(f, mark, out refresh);
             Grid.SetColumn(editor, 1);
             g.Children.Add(editor);
 
             string d = Default(f).Replace("True", Loc.T("set.on")).Replace("False", Loc.T("set.off")).Replace("true", Loc.T("set.on")).Replace("false", Loc.T("set.off"));
-            if (f.Kind == Kind.Lang) d = Loc.T("set.gameLang");
-            if (f.Kind == Kind.Pick) d = PickText(Default(f));
             string gv = f.Game;
-            var game = new TextBlock { Text = Loc.F("set.default", d) + (f.Game == null ? "" : "\n" + (f.Game == "game: off" ? Loc.T("set.gameOff") : Loc.F("set.gameVal", gv))), Foreground = B(CDim), FontSize = 11f, TextAlignment = TextAlignment.Right,
+            var game = new TextBlock { Text = Loc.F("set.default", d) + (f.Game == null ? "" : "\n" + (f.Game == "game: off" ? Loc.T("set.gameOff") : f.Game == "game: varied" ? Loc.T("set.gameVaried") : Loc.F("set.gameVal", gv))), Foreground = B(CDim), FontSize = 11f, TextAlignment = TextAlignment.Right,
                                        VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             Grid.SetColumn(game, 2);
             g.Children.Add(game);
@@ -496,34 +531,6 @@ namespace AlternativeWeaponsControl
         static FrameworkElement BoolEditor(Field f, Action mark, out Action refresh)
         {
             return _f.Check(() => Get(f).Trim().Equals("true", StringComparison.OrdinalIgnoreCase), on => { _work[f.Key] = on ? "true" : "false"; mark(); DepsChanged(f.Key); }, out refresh);
-        }
-
-        /// <summary>The text of a Pick value: the weapon status names of the game (Free / Tight / Hold).</summary>
-        static string PickText(string o) { return Loc.T("status." + (o ?? "").ToLowerInvariant()); }
-
-        static FrameworkElement PickEditor(Field f, Action mark, out Action refresh)
-        {
-            var labels = new List<string>();
-            foreach (var o in f.Options) labels.Add(PickText(o));
-            return CodeCombo(f, new List<string>(f.Options), labels, mark, out refresh);
-        }
-
-        /// <summary>A drop-down over a list of values (codes) with their texts.</summary>
-        static FrameworkElement CodeCombo(Field f, List<string> codes, List<string> labels, Action mark, out Action refresh)
-        {
-            return _f.Combo(labels, () => { int i = codes.FindIndex(o => string.Equals(o, (Get(f) ?? "").Trim(), StringComparison.OrdinalIgnoreCase)); return i < 0 ? 0 : i; },
-                            i => { if (i >= codes.Count || codes[i] == (Get(f) ?? "").Trim()) return; _work[f.Key] = codes[i]; mark(); }, 200f, 24f, out refresh);
-        }
-
-        static FrameworkElement LangEditor(Field f, Action mark, out Action refresh)
-        {
-            var codes = new List<string> { "" };
-            foreach (var l in Loc.GameLanguages()) if (!codes.Contains(l.Key)) codes.Add(l.Key);
-            var names = new Dictionary<string, string>();
-            foreach (var l in Loc.GameLanguages()) names[l.Key] = l.Value;
-            var labels = new List<string>();
-            foreach (var c in codes) labels.Add(string.IsNullOrEmpty(c) ? Loc.T("set.gameLang") : (names.ContainsKey(c) ? names[c] + " (" + c + ")" : c));
-            return CodeCombo(f, codes, labels, mark, out refresh);
         }
 
         // ------------------------------------------------------------------ presets of the fire-control accuracy settings (Guns tab, Accuracy)

@@ -19,7 +19,7 @@ namespace AlternativeWeaponsControl
     public partial class AwcPlugin
     {
         internal ConfigEntry<float> _freeAirKnots, _freeAirNm;
-        internal ConfigEntry<bool> _freeAirOwn, _freeAirEnemy;
+        internal ConfigEntry<bool> _freeAirOwn, _freeAirEnemy, _tightAirOwn;
 
         // Debug: what the AI of one of the player's units may engage (the game's possible targets with their priorities), traced when it changes
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]> _tgtSig = new System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]>();

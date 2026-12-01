@@ -44,9 +44,9 @@ namespace AlternativeWeaponsControl
         // ------------------------------------------------------------ settings
         public ConfigFile Cfg;
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
-        internal ConfigEntry<string> _secOrder, _uncovered;
+        internal ConfigEntry<string> _secOrder;
         internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _samAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets;
+        internal ConfigEntry<bool> _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -152,20 +152,16 @@ namespace AlternativeWeaponsControl
             _samMinutes = Cfg.Bind("UI", "SamReadyMinutes", 15f,
                 "Minutes the launcher stays ready after the button, if it is not used: then the missiles are put away.");
             _samAuto = Cfg.Bind("Ships", "SamAutoCharge", true,
-                "Units (the enemy's too) charge their SAM launchers (missiles onto the rails) when an unknown aircraft comes closer than the " +
-                "range below. Only contacts the unit's crew has already processed (the game's OODA loop) count. Off = the game's own warm-up, " +
-                "which starts when a hostile target is known.");
-            _uncovered = Cfg.Bind("Fire", "UncoveredWeapons", "Free",
-                new ConfigDescription("What a weapon does when no rule of the unit's Standing Orders covers it (the weapon class x target pair matches no rule): it fires by itself from this weapon status up. " +
-                "Free = on Weapons Free only (the default). Tight = on Weapons Tight and Free. Hold = at any weapon status, also Weapons Hold. The game itself never fires such a weapon by itself. Manual orders are not affected.",
-                new AcceptableValueList<string>("Free", "Tight", "Hold")));
+                "Units (the enemy's too) charge their SAM launchers (missiles onto the rails) when an unknown or hostile aircraft comes closer than the " +
+                "range below. Only the contacts the unit itself knows count (its own sensors, and the datalink where the game lets the unit use it). " +
+                "Off = the game's own warm-up, which starts when the crew has assessed a hostile target.");
             _samKeep = Cfg.Bind("Ships", "SamKeepLoaded", true,
                 "A charged (hot) launcher keeps the missiles on its rails after a launch: the game unloads them into the magazine " +
                 "when the launcher has been idle for a while (a second missile 'disappears' after the first shot). Off = as in the game.");
-            _samAnim = Cfg.Bind("Ships", "SamAnimFix", true,
-                "Missiles move on load and unload (up from / down under the deck) even when the ammunition file has no position data " +
-                "under the launcher's exact system name (e.g. SA-N-1A with an SA-N-1 ammunition): the nearest matching entry is used.");
-            _samAutoRange = Cfg.Bind("Ships", "SamAutoChargeRange", 30f, "Distance (nm) of an approaching unidentified aircraft (its range to the ship is shrinking) that charges the SAM launchers.");
+            _loadAnim = Cfg.Bind("Ships", "LoadAnimationFix", true,
+                "Missiles and depth charges move on load and unload even when the ammunition file has no position data under the launcher's " +
+                "exact system name (e.g. the FQF-1200 mortar with RBU1000 data): the nearest matching entry is used.");
+            _samAutoRange = Cfg.Bind("Ships", "SamAutoChargeRange", 30f, "Distance (nm) of an approaching unknown or hostile aircraft (its range to the ship is shrinking) that charges the SAM launchers.");
             _noRbuSurfaceChase = Cfg.Bind("Ships", "NoRbuSurfaceChase", true,
                 "A ship attacking a surface target with ASW mortars (RBU) does not run after it to get into the mortars' range - " +
                 "it keeps its course and fires once the target comes into range. All ships, the enemy's too.");
@@ -175,6 +171,9 @@ namespace AlternativeWeaponsControl
             _keepClicked = Cfg.Bind("Aircraft", "KeepClickedAirTarget", true,
                 "The game before 0.9.3 beta drops an air target that the player ordered an aircraft to attack with a click as soon as the target is out of reach and the aircraft is not closing in: " +
                 "the order vanishes by itself. With this on the aircraft keeps the clicked target until it is destroyed or the player cancels.");
+            _keepUnseen = Cfg.Bind("Fire", "KeepOrdersUnseenTarget", true,
+                "With the game's option Require vision to engage: your orders at an air target are not cancelled while the target is not seen (by the ship or by the launcher's " +
+                "search sensors) - they wait, the launcher stays ready, and fire when the target is seen. The game's automatic engagements keep the game's rule.");
             _noAirChase = Cfg.Bind("Ships", "NoAirChase", true,
                 "A ship does not run after aircraft and missiles to get them into the range of its weapons - it keeps its course " +
                 "and fires once they come into range. All ships, the enemy's too.");
@@ -189,6 +188,7 @@ namespace AlternativeWeaponsControl
                 "The game's AI takes a contact for a target only if it is hostile on the plot AND its true side is hostile too. The true side is what the player cannot know, so a contact the player marked hostile (e.g. a neutral airliner) is never engaged by the player's ships on Free. On: the player's ships go by the plot only - the contacts marked hostile are engaged, the true side is ignored (no cheating). Off = as in the game.");
             _samTightNez = Cfg.Bind("Fire", "SamTightNezOnly", false,
                 "SAM: only engage aircraft in the no-escape zone at Weapons Tight. On: the automatic fire of your ships' surface-to-air missiles on Weapons Tight waits until an aircraft is inside the no-escape zone of the missile (the distance within which the aircraft cannot get away from it, as the game counts it for the map and the tooltip), instead of firing at the missile's maximum range. Orders given by the player and Weapons Free are not affected. Off = as in the game.");
+            _tightAirOwn = Cfg.Bind("Fire", "TightAirOwn", true, "Game beta: your and allied ships on Weapons Tight also engage hostile aircraft and helicopters, whatever the Standing Orders rules say (the Weapons tab's switch \"On Tight: engage hostile aircraft\" set on a unit overrides it; the rules themselves are not changed). Off: the rules decide.");
             _freeAirOwn = Cfg.Bind("Fire", "UnknownAirDefaultOwn", false, "The starting state of the Weapons tab's \"On Free: engage unidentified aircraft\" for your ships and your allies' ships (a switch set on a unit is kept with it).");
             _freeAirEnemy = Cfg.Bind("Fire", "UnknownAirDefaultEnemy", true, "The same for the enemy's AI ships (their AI engages such aircraft by itself).");
             _zoneFire = Cfg.Bind("UI", "FireShowsZones", true,
@@ -255,11 +255,13 @@ namespace AlternativeWeaponsControl
                 "Minimum firing solution with a radar director: the solution (how well the gun has locked on the target's course and speed, shown as Solution % of the gun, 0..1) never falls below this level and starts from it, so the guns hit sooner after they open fire and wait for splashes less. This is a multiplier of the director's own minimum (the sensor ini key FCMinSolution); 1 = as the director is.");
             _ammoFix = Cfg.Bind("Guns", "AmmunitionFix", false,
                 "Accuracy (circular error probable) and warhead power of gun ammunition are taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the table below; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own ammunition values. Applied to ammunition loaded after Apply (a mission start).");
+            _soMenu = Cfg.Bind("Debug", "StandingOrdersInMainMenu", false,
+                "A Standing Orders button in the main menu, after Alternative Mods: the game's Standing Orders screen for your global Standing Orders, the ones every new mission starts with (saved with the screen's own Save button). Without a mission there are no formations and units: only the global tab.");
             _debugEntry = Cfg.Bind("General", "Debug", false,
                 "Verbose logging and BepInEx/AlternativeWeaponsControl.trace.txt.");
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
-            Entries.Add(_uncovered); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_samAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
+            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
             foreach (var en in Entries) Loc.Register("help." + en.Definition.Section + "/" + en.Definition.Key, en.Description == null ? "" : en.Description.Description);
@@ -282,6 +284,7 @@ namespace AlternativeWeaponsControl
         {
             if (!_patchTried) TryPatch();
             try { SettingsWindow.Tick(); } catch (Exception e) { Trace("settings tick: " + e.Message); }
+            if (Enabled) { try { SoPump(); } catch (Exception e) { Trace("standing orders screen: " + e.Message); } }
             try { FixTargetsStep(); } catch (Exception e) { Trace("target fix: " + e.Message); }
             try { BottomZonesStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("bottom zones: " + e.Message); }
             try { PointFireStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("point fire step: " + e.Message); }
@@ -312,6 +315,7 @@ namespace AlternativeWeaponsControl
         {
             if (__instance == null || ReferenceEquals(_loadIter.Target, __instance)) return;
             _loadIter = new WeakReference(__instance);
+            _soReset = true;   // the Engagement Rules sections of the old mission go (done in the next update)
             try { RefreshEnabled(); } catch (Exception e) { Trace("LoadScreenPrefix: " + e.Message); }
         }
 
@@ -336,11 +340,11 @@ namespace AlternativeWeaponsControl
             try { HookAmmoFix(harmony, asm); } catch (Exception e) { Warn("Ammunition fix failed: " + e.Message); }
             try { HookGunTargets(harmony, asm); } catch (Exception e) { Warn("Gun targets failed: " + e.Message); }
             try { HookPointFire(harmony, asm); } catch (Exception e) { Warn("Point fire failed: " + e.Message); }
-            try { HookUncovered(harmony); } catch (Exception e) { Warn("Weapons without a Standing Orders rule failed: " + e.Message); }
             try { HookAircraftGuns(harmony, asm); } catch (Exception e) { Warn("Aircraft guns failed: " + e.Message); }
             try { HookClickedAir(harmony, asm); } catch (Exception e) { Warn("Clicked air target failed: " + e.Message); }
             try { HookMaxTurns(harmony, asm); } catch (Exception e) { Warn("Max maneuverability failed: " + e.Message); }
             try { HookKeepOrders(harmony, asm); } catch (Exception e) { Warn("Orders of the player and the AI of aircraft failed: " + e.Message); }
+            try { HookKeepUnseen(harmony, asm); } catch (Exception e) { Warn("Orders of the player at unseen targets failed: " + e.Message); }
             try { HookWaypointFix(harmony, asm); } catch (Exception e) { Warn("Waypoint orders failed: " + e.Message); }
             try { HookGunFixes(harmony, asm); } catch (Exception e) { Warn("Gun fixes failed: " + e.Message); }
             try { HookWeapons(harmony, asm); } catch (Exception e) { Warn("Weapons hooks failed: " + e.Message); Trace(e.ToString()); }
@@ -421,6 +425,16 @@ namespace AlternativeWeaponsControl
             var vctor = tView == null ? null : tView.GetConstructor(inst, null, Type.EmptyTypes, null);
             if (vctor != null) harmony.Patch(vctor, postfix: Hm("StatusViewCreated"));
             else Warn("SeapowerUI.UnitStatusView not found (game updated?); the Weapons tab cannot be shown.");
+            try
+            {
+                var tDoc = asm.GetType("SeapowerUI.TacticalDoctrineContentView");   // the Standing Orders screen: the mod's section (beta only; the release game has no rule lists)
+                var dctor = tDoc == null ? null : tDoc.GetConstructor(inst, null, Type.EmptyTypes, null);
+                if (dctor != null) harmony.Patch(dctor, postfix: Hm("DoctrineViewCreated"));
+                Trace("standing orders screen: view " + (tDoc == null ? "type not found" : dctor == null ? "constructor not found" : "patched"));
+            }
+            catch (Exception e) { Trace("standing orders screen patch: " + e.Message); }
+            PatchMainMenu(harmony, asm);
+            PatchTightOverlay(harmony, asm);
             Trace("patched UnitStatusViewModel / UnitStatusView");
         }
 

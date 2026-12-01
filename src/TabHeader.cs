@@ -60,6 +60,22 @@ namespace AlternativeWeaponsControl
             return null;
         }
 
+        /// <summary>The title of the Engagement Rules category of the Standing Orders screen: the title + the gear (the settings window, as on the Weapons tab).</summary>
+        static void SoDecorateHeader(TextBlock tb, string title)
+        {
+            if (tb == null) return;
+            var hs = Headers.GetOrCreateValue(tb);
+            if (hs.Shown != null && tb.Text == hs.Shown) return;   // still ours
+            var il = tb.Inlines;
+            il.Clear();
+            il.Add(new Run(title + "  "));
+            var gear = HeaderIcon(GearIcon());
+            try { gear.Cursor = Cursors.Hand; ToolTipService.SetToolTip(gear, Loc.T("tab.gearTip")); } catch { }
+            gear.PreviewMouseLeftButtonDown += (s, e) => { e.Handled = true; Trace("settings gear clicked (Standing Orders)"); SettingsWindow.Open(gear, null); };
+            il.Add(new InlineUIContainer(new StackPanel { Orientation = Orientation.Horizontal, RenderTransform = new TranslateTransform(0f, 3f), Margin = new Thickness(0f, -6f, 0f, 0f), Children = { gear } }));
+            hs.Shown = tb.Text; hs.Text = title;
+        }
+
         static void DecorateHeader(TextBlock tb, UIElement anchor)
         {
             if (tb == null) return;

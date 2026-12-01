@@ -53,7 +53,7 @@ namespace AlternativeWeaponsControl
 
         sealed class ChipUI
         {
-            public Grid G; public Ellipse Outer, Dot; public Rectangle Bar; public TextBlock None; public int Domain; public float Size; public bool Painted; public Chip Last;
+            public Grid G; public Ellipse Outer, Dot; public Rectangle Bar; public TextBlock None; public int Domain; public float Size; public bool Painted; public Chip Last; public bool Locked;
         }
 
         sealed class MemberRow { public Launcher L; public TextBlock State, Fc; public string FcSig; public StockUI Stock; public Ellipse Dot; public ChipUI[] Chips; public Grid G; public List<string> Ids; }
@@ -67,7 +67,7 @@ namespace AlternativeWeaponsControl
 
         sealed class StockUI { public StackPanel P; public TextBlock Cur, Max, RailLab, RailCur, RailMax; public StackPanel Rail; }
 
-        sealed class FireUI { public List<string> Ids; public Launcher Pin; public Border Box, Main, Arrow; public bool OverMain, OverArrow, Active; }
+        sealed class FireUI { public List<string> Ids; public Launcher Pin; public List<Launcher> Scope; public Border Box, Main, Arrow; public bool OverMain, OverArrow, Active, Locked; }
 
         sealed class IconBtn { public Border B; public bool Enabled = true, Over, Cease; public string Tip; }
 
@@ -332,8 +332,20 @@ namespace AlternativeWeaponsControl
                 case AwcPlugin.Chip.Order: c.Outer.Fill = WC.Clear; c.Outer.Stroke = WC.B(WC.Amber); break;
                 case AwcPlugin.Chip.Mixed: c.Outer.Fill = WC.Clear; c.Outer.Stroke = WC.B(WC.Ok); break;
             }
-            c.G.Cursor = st == AwcPlugin.Chip.None ? null : Cursors.Hand;
+            c.G.Cursor = st == AwcPlugin.Chip.None || c.Locked ? null : Cursors.Hand;
         }
+
+        /// <summary>A chip of launchers that are all offline (the game's WeaponSystem._isOffline): dimmed, no hand, its clicks do nothing.</summary>
+        static void Lock(ChipUI c, bool locked)
+        {
+            if (c.Locked == locked) return;
+            c.Locked = locked;
+            c.G.Opacity = locked ? 0.35f : 1f;
+            c.G.Cursor = locked || c.Last == AwcPlugin.Chip.None ? null : Cursors.Hand;
+        }
+
+        /// <summary>The hint of a locked chip: the game's word "Offline" and that the system cannot be controlled.</summary>
+        static string OfflineTip() { return Loc.F("tip.offline", GameText("BottomRow", "Offline")); }
 
         WeaponsView BuildWeaponsView(object unit)
         {
@@ -413,6 +425,7 @@ namespace AlternativeWeaponsControl
             v.TightRow.Children.Add(v.TightBox);
             v.TightRow.Children.Add(T(Loc.T("tab.onTight"), WC.Sub, 12f));
             Click(v.TightRow, () => ToggleTightAir(v));
+            v.TightRow.MouseRightButtonUp += (s, e) => { try { if (RulesAvailable && !_legacy) { ResetTightAir(v.Unit); Refresh(v, false); } } catch (Exception ex) { Trace("on tight reset: " + ex.Message); } e.Handled = true; };   // beta: back to the option
             BoxHover(v.TightRow, v.TightBox);
             // the switch under the status: On Free: engage approaching fast unidentified aircraft (the mod's own, saved with the unit); the tick is orange-red
             var orange = Color.FromRgb(240, 96, 40);
@@ -572,6 +585,7 @@ namespace AlternativeWeaponsControl
                 var c = MakeChip(10f, Domains[i]);
                 int d = Domains[i];
                 Click(c.G, () => { if ((sc.Dom & d) != 0) ClickSection(v, sc, d); });
+                Rmb(c.G, () => { if ((sc.Dom & d) != 0) { var ps = new List<KeyValuePair<Launcher, int>>(); Chip st0; SecPairs(v.Unit, sc, d, ps, out st0); ps.RemoveAll(p => Offline(p.Key.Ws)); if (ps.Count > 0) { ResetToDefault(v.Unit, ps); Refresh(v, false); } } });
                 sc.Chips[i] = c;
                 ChipVisible(v, c.G, i);
                 At(row, c.G, 5 + i);
@@ -597,6 +611,7 @@ namespace AlternativeWeaponsControl
         {
             var pairs = new List<KeyValuePair<Launcher, int>>(); Chip st;
             SecPairs(v.Unit, sc, d, pairs, out st);
+            pairs.RemoveAll(p => Offline(p.Key.Ws));   // an offline system cannot be controlled
             if (pairs.Count == 0) return;
             Cycle(v.Unit, pairs);
             Refresh(v, false);
@@ -847,9 +862,15 @@ namespace AlternativeWeaponsControl
             cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var l0 = gr.Ls[0];
             var top = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var sysLink = Link(Cap(l0.Name) + (gr.Suffix.Length > 0 ? " " + gr.Suffix : ""), WC.Text, 13f, FontWeights.Medium, null, () => OpenSystemReference(v, l0));
-            ToolTipService.SetToolTip(sysLink, DescTip(R.S(R.P(SystemEntry(l0), "Description")), "Reference of " + Cap(l0.Name))); ToolTipService.SetShowDuration(sysLink, int.MaxValue);
-            top.Children.Add(sysLink);
+            // an aircraft's stores (the game's "Yak-38_Hardpoint") of one type: the weapon is the title (its name and type), the hardpoint's name says nothing; the characteristics are the second line
+            bool store1 = l0.Section == 7 && gr.Ls.Count == 1 && gr.Ammo.Count == 1;
+            if (store1) top.Children.Add(AmmoLine(v, gr.Ammo[0], 13f, 1));
+            else
+            {
+                var sysLink = Link(Cap(l0.Name) + (gr.Suffix.Length > 0 ? " " + gr.Suffix : ""), WC.Text, 13f, FontWeights.Medium, null, () => OpenSystemReference(v, l0));
+                ToolTipService.SetToolTip(sysLink, DescTip(R.S(R.P(SystemEntry(l0), "Description")), "Reference of " + Cap(l0.Name))); ToolTipService.SetShowDuration(sysLink, int.MaxValue);
+                top.Children.Add(sysLink);
+            }
             if (gr.Ls.Count > 1)
             {
                 var badge = new Border { Child = T("×" + gr.Ls.Count, Color.FromRgb(214, 218, 223), 11f, FontWeights.SemiBold), Background = WC.B(WC.Badge),
@@ -878,7 +899,7 @@ namespace AlternativeWeaponsControl
             UIElement second;
             if (gr.Ammo.Count == 1)
             {
-                second = AmmoLine(v, gr.Ammo[0], 11.5f);
+                second = AmmoLine(v, gr.Ammo[0], 11.5f, store1 ? 2 : 0);
             }
             else
             {
@@ -913,6 +934,7 @@ namespace AlternativeWeaponsControl
                 var c = MakeChip(14f, Domains[i]);
                 int d = Domains[i];
                 Click(c.G, () => ClickGroup(v, gr, d));
+                Rmb(c.G, () => ResetGroup(v, gr, d));
                 gr.Chips[i] = c;
                 ChipVisible(v, c.G, i);
                 At(row, c.G, 5 + i);
@@ -952,7 +974,8 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>One line about an ammunition type: its name (a link to its reference), type and characteristics.</summary>
-        UIElement AmmoLine(WeaponsView v, string id, float size)
+        /// <summary>part 0: the whole line (name, type, characteristics); 1: the name and the type only (a title); 2: the characteristics only.</summary>
+        UIElement AmmoLine(WeaponsView v, string id, float size, int part = 0)
         {
             var ap = AmmoParams(v, id);
             var g = new Grid();
@@ -960,9 +983,9 @@ namespace AlternativeWeaponsControl
             var name = AmmoName(ap, id);
             var type = R.S(R.F(ap, "_displayedType")) ?? "";
             var mw = MuseumWeapon(id);
-            var nl = Link(name, size > 12f ? WC.Text : WC.Sub, size, size > 12f ? FontWeights.SemiBold : FontWeights.Medium, null, () => OpenWeaponReference(v, id));
-            At(g, nl, 0);
-            if (type.Length > 0)
+            var nl = Link(name, size > 12f ? WC.Text : WC.Sub, size, part == 1 ? FontWeights.Medium : size > 12f ? FontWeights.SemiBold : FontWeights.Medium, null, () => OpenWeaponReference(v, id));
+            if (part != 2) At(g, nl, 0);
+            if (type.Length > 0 && part != 2)
             {
                 var tb = new Border { Child = T(type, WC.Sub, 10.5f), BorderBrush = WC.B(Color.FromRgb(74, 82, 96)), BorderThickness = new Thickness(1f), Background = WC.Clear,
                                       CornerRadius = new CornerRadius(2f), Padding = new Thickness(4f, 0f, 4f, 0f), Margin = new Thickness(6f, 0f, 0f, 0f), VerticalAlignment = VerticalAlignment.Center };
@@ -979,9 +1002,9 @@ namespace AlternativeWeaponsControl
                 all.Append(i > 0 ? "\n" : "").Append(parts[i].Value);
             }
             // one tooltip for the whole line: all of it at once, also what the column cuts off
-            var clip = new Border { Child = specs, ClipToBounds = true, Margin = new Thickness(8f, 0f, 0f, 0f), Background = WC.Clear };
+            var clip = new Border { Child = specs, ClipToBounds = true, Margin = new Thickness(part == 2 ? 0f : 8f, 0f, 0f, 0f), Background = WC.Clear };
             if (all.Length > 0) SetTip(clip, all.ToString());
-            At(g, clip, 3);
+            if (part != 1) At(g, clip, 3);
             var desc = R.S(R.P(mw, "Description"));
             ToolTipService.SetToolTip(nl, DescTip(desc, Loc.T("tip.refWeapon"))); ToolTipService.SetShowDuration(nl, int.MaxValue);
             return g;
@@ -1028,7 +1051,7 @@ namespace AlternativeWeaponsControl
             wu.Timer = T("", WC.Ok, 9f); wu.Timer.HorizontalAlignment = HorizontalAlignment.Center; wu.Timer.Visibility = Visibility.Collapsed;
             wu.B.MouseEnter += (s, e) => { wu.Over = true; PaintWarm(wu); };
             wu.B.MouseLeave += (s, e) => { wu.Over = false; PaintWarm(wu); };
-            Click(wu.B, () => { if ((object)Active != null) Active.ClickSound(); WarmToggle(ws); Refresh(v, false); }, false);
+            Click(wu.B, () => { if (Offline(ws)) return; if ((object)Active != null) Active.ClickSound(); WarmToggle(ws); Refresh(v, false); }, false);
             var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (inline)
             {
@@ -1092,6 +1115,10 @@ namespace AlternativeWeaponsControl
                        : (wi.St == 2 ? Loc.F("sam.railsLoaded", loaded, rails.Count) : Loc.T("sam.ready"))
                          + (wi.Left >= 0f ? Loc.F("sam.putAwayIn", Mmss(wi.Left)) : "")
                          + Loc.T("sam.putAway");
+            bool off = Offline(wu.Ws);
+            if (off) tip = OfflineTip();
+            float op = off ? 0.35f : 1f;
+            if (wu.B.Opacity != op) { wu.B.Opacity = op; wu.B.Cursor = off ? null : Cursors.Hand; }
             if (tip != wu.Tip) { wu.Tip = tip; Tip(wu.B, tip); }
         }
 
@@ -1138,6 +1165,7 @@ namespace AlternativeWeaponsControl
             if (_debug) { try { Trace("Stop clicked: " + string.Join("/", cu.Ammo.ToArray()) + ", " + cu.Scope.Count + " launcher(s), engaged before: " + CeaseState(cu)); } catch { } }
             foreach (var l in cu.Scope)
             {
+                if (Offline(l.Ws)) continue;   // an offline system cannot be controlled
                 if (R.B(R.F(l.Ws, "_executingEngageTask")) || R.B(R.F(l.Ws, "_isAutoEngaging")) || R.F(l.Ws, "_takenEngageTask") != null)
                 {
                     // one ammunition of a multi-ammunition system (aircraft stores): only when it is the one being fired
@@ -1190,6 +1218,7 @@ namespace AlternativeWeaponsControl
         {
             foreach (var l in cu.Scope)
             {
+                if (Offline(l.Ws)) continue;   // an offline system cannot be controlled
                 if (CanWarm(l.Ws)) { Recharge(l.Ws); continue; }
                 object prev = null; bool swapped = false;
                 try
@@ -1214,10 +1243,20 @@ namespace AlternativeWeaponsControl
         void RefreshCtrls(WeaponsView v)
         {
             foreach (var wu in v.Warms) RefreshWarm(wu);
+            foreach (var fu in v.Fires)
+            {
+                bool lk = fu.Pin != null ? Offline(fu.Pin.Ws) : fu.Scope != null && fu.Scope.Count > 0 && AllOffline(fu.Scope);
+                if (lk == fu.Locked) continue;
+                fu.Locked = lk;
+                fu.Box.Opacity = lk ? 0.35f : 1f;
+                fu.Main.Cursor = fu.Arrow.Cursor = lk ? null : Cursors.Hand;
+                Tip(fu.Box, lk ? OfflineTip() : null);
+            }
             var tasks = R.F(v.Unit, "_currentEngageTasks") as IList;
             foreach (var cu in v.Ctrls)
             {
-                bool cease = cu.Scope.Exists(Engaging);
+                bool cease = cu.Scope.Exists(l => Engaging(l) && !Offline(l.Ws));
+                bool allOff = AllOffline(cu.Scope);
                 if (!cease && tasks != null)
                     foreach (var t in tasks)
                     {
@@ -1225,13 +1264,13 @@ namespace AlternativeWeaponsControl
                         var pin = PinOf(t);
                         if (pin != null ? cu.Scope.Exists(l => ReferenceEquals(l.Ws, pin)) : (cu.Scope.Count > 1 || IsWholeAmmo(v, cu, R.S(R.F(t, "_ammoId"))))) { cease = true; break; }
                     }
-                SetEnabled(cu.Cease, cease);
+                SetEnabled(cu.Cease, cease && !allOff);
                 if (_debug && UnityEngine.Time.realtimeSinceStartup < _stopWatchUntil)
                     TraceLimited("sw" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(cu), 0.5f,
                         "after Stop: " + string.Join("/", cu.Ammo.ToArray()) + " x" + cu.Scope.Count + " cease button " + (cease ? "ON" : "off") + "; " + CeaseState(cu) + "; unit orders " + (tasks == null ? 0 : tasks.Count));
                 if (cu.Reload != null)
                 {
-                    bool can = cu.Scope.Exists(l => { try { return CanWarm(l.Ws) ? !IsEngaging(l.Ws) && !ReloadBusy(l.Ws) : R.B(R.Call(l.Ws, "CanForceReload")); } catch { return false; } });
+                    bool can = cu.Scope.Exists(l => { try { if (Offline(l.Ws)) return false; return CanWarm(l.Ws) ? !IsEngaging(l.Ws) && !ReloadBusy(l.Ws) : R.B(R.Call(l.Ws, "CanForceReload")); } catch { return false; } });
                     SetEnabled(cu.Reload, can);
                     Tip(cu.Reload.B, can ? cu.Reload.Tip : Loc.F("btn.nothingToReload", cu.Reload.Tip));
                 }
@@ -1252,7 +1291,7 @@ namespace AlternativeWeaponsControl
             g.Children.Add(main); g.Children.Add(arrow);
             var fire = new Border { Height = 22f, Background = WC.B(WC.FireBg), BorderBrush = WC.B(WC.FireLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f),
                                     Child = g, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var fu = new FireUI { Ids = ids, Pin = pin, Box = fire, Main = main, Arrow = arrow };
+            var fu = new FireUI { Ids = ids, Pin = pin, Scope = scope, Box = fire, Main = main, Arrow = arrow };
             v.Fires.Add(fu);
             main.MouseEnter += (s, e) => { fu.OverMain = true; PaintFire(fu); };
             main.MouseLeave += (s, e) => { fu.OverMain = false; PaintFire(fu); };
@@ -1260,10 +1299,11 @@ namespace AlternativeWeaponsControl
             arrow.MouseLeave += (s, e) => { fu.OverArrow = false; PaintFire(fu); };
             Click(main, () =>
             {
+                if (fu.Locked) return;   // offline: the system cannot be controlled
                 if (_debug) { try { var all = R.F(R.F(v.Unit, "_obp"), "_weaponSystems") as IList; Trace("Fire clicked: " + PickAmmo(ids, pin, scope) + ", launcher " + (pin == null ? "none (any)" : "#" + (all == null ? -1 : all.IndexOf(pin.Ws)))); } catch { } }
                 SetPending(v, pin, ids); FireNow(v, PickAmmo(ids, pin, scope)); CheckTargeting(v);
             });
-            Click(arrow, () => { SetPending(v, pin, ids); OpenFireMenu(v, ids, fire); });
+            Click(arrow, () => { if (fu.Locked) return; SetPending(v, pin, ids); OpenFireMenu(v, ids, fire); });
             return fire;
         }
 
@@ -1396,6 +1436,7 @@ namespace AlternativeWeaponsControl
                     int d = Domains[i];
                     var lm = l;
                     Click(c.G, () => ClickOne(v, lm, d));
+                    Rmb(c.G, () => { if (State(v.Unit, lm, d) != AwcPlugin.Chip.None && !Offline(lm.Ws)) { ResetToDefault(v.Unit, new List<KeyValuePair<Launcher, int>> { new KeyValuePair<Launcher, int>(lm, d) }); Refresh(v, false); } });
                     m.Chips[i] = c;
                     ChipVisible(v, c.G, i);
                     At(g, c.G, 4 + i);
@@ -1521,6 +1562,7 @@ namespace AlternativeWeaponsControl
                 var c = MakeChip(10f, Domains[i]);
                 int d = Domains[i];
                 Click(c.G, () => { if ((ac.Dom & d) != 0) ClickGroup(v, gr, d); });
+                Rmb(c.G, () => { if ((ac.Dom & d) != 0) ResetGroup(v, gr, d); });
                 ac.Chips[i] = c;
                 ChipVisible(v, c.G, i);
                 At(g, c.G, 4 + i);
@@ -1617,7 +1659,7 @@ namespace AlternativeWeaponsControl
             if (SamBusy(ws)) return 2;
             if (l == null || NeedsSensors(l))
             {
-                if (SensorsLost(ws)) return 7;
+                if (SensorsLost(ws) || SearchLost(ws) != null) return 7;
                 if (SensorsOff(ws)) return 6;
             }
             if (R.B(R.F(ws, "_executingEngageTask")) || R.B(R.F(ws, "_isAutoEngaging"))) return 1;
@@ -1641,15 +1683,18 @@ namespace AlternativeWeaponsControl
         }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> _watched = new System.Runtime.CompilerServices.ConditionalWeakTable<object, object>();
 
-        sealed class WsCache { public int Epoch = -1; public bool Watched, Poll, Lost, Off, NeedKnown, Needs; }
+        sealed class WsCache { public int Epoch = -1; public bool Watched, Poll, Lost, Off, NeedKnown, Needs; public string SearchDown; }
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, WsCache> _wsCache = new System.Runtime.CompilerServices.ConditionalWeakTable<object, WsCache>();
 
         /// <summary>The first time a launcher is seen, its directors' IsOn / Inoperable are subscribed to: a change counts the epoch up.</summary>
         static bool WatchSensors(object ws)
         {
             bool ok = true;
-            var sens = R.F(R.F(ws, "_vwp"), "_associatedSensors") as IList;
-            if (sens == null) return false;
+            var sens0 = R.F(R.F(ws, "_vwp"), "_associatedSensors") as IList;
+            if (sens0 == null) return false;
+            var sens = new List<object>(); foreach (var x in sens0) sens.Add(x);
+            var srch = R.F(R.F(ws, "_vwp"), "_associatedSearchSensors") as IList;   // the search sensors the launcher's guidance needs to see the target (Require vision to engage)
+            if (srch != null) foreach (var x in srch) sens.Add(x);
             foreach (var x in sens)
             {
                 if (x == null) continue;
@@ -1675,6 +1720,7 @@ namespace AlternativeWeaponsControl
                 c.Epoch = _sensEpoch;
                 c.Lost = SensorsLostRaw(ws);
                 c.Off = SensorsOffRaw(ws);
+                c.SearchDown = SearchSensorsDownRaw(ws);
             }
             return c;
         }
@@ -1709,6 +1755,45 @@ namespace AlternativeWeaponsControl
         }
 
         static bool SensorsLost(object ws) { return WsState(ws).Lost; }
+
+        /// <summary>The launcher's search sensors (VesselWeaponParameters._associatedSearchSensors) are all Inoperable and the game's option Require vision to engage is
+        /// "Associated sensors": the game then cancels every engagement of a radio command / semi-active guided missile from it (WeaponSystem.IsVisionRequirementMet; only
+        /// another unit's radar could still see for it). Their names, or null.</summary>
+        static string SearchLost(object ws) { var d = WsState(ws).SearchDown; return d != null && VisionMode() == 2 ? d : null; }
+
+        static System.Reflection.PropertyInfo _piOptInst, _piVision;
+        /// <summary>The game's option Require vision to engage: 0 None, 1 Any sensor, 2 Associated sensors (-1 unknown).</summary>
+        internal static int VisionModeOf() { return VisionMode(); }
+        static int VisionMode()
+        {
+            try
+            {
+                if (_piOptInst == null)
+                {
+                    var t = _tObjectBase.Assembly.GetType("SeaPower.OptionsManager");
+                    _piOptInst = t.GetProperty("Instance", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.FlattenHierarchy);
+                    _piVision = t.GetProperty("RequireVisionToEngage");
+                }
+                var o = _piOptInst.GetValue(null, null);
+                return o == null || _piVision == null ? -1 : Convert.ToInt32(_piVision.GetValue(o, null));
+            }
+            catch { return -1; }
+        }
+
+        static string SearchSensorsDownRaw(object ws)
+        {
+            var srch = R.F(R.F(ws, "_vwp"), "_associatedSearchSensors") as IList;
+            if (srch == null || srch.Count == 0) return null;
+            var names = new List<string>();
+            foreach (var x in srch)
+            {
+                if (x == null) continue;
+                if (!R.B(R.Rv(R.P(x, "Inoperable")))) return null;
+                string n = R.S(R.Rv(R.P(x, "DisplayName"))) ?? R.S(R.F(x, "_systemName"));
+                if (n != null && !names.Contains(n)) names.Add(n);
+            }
+            return names.Count == 0 ? "?" : string.Join(", ", names.ToArray());
+        }
         static bool SensorsOff(object ws) { return WsState(ws).Off; }
 
         static bool SensorsOffRaw(object ws)
@@ -1887,7 +1972,20 @@ namespace AlternativeWeaponsControl
         /// <summary>What a launcher holds at most: its own capacity; the game's launchers with none (Mk 141: _maxAmmoCount 0, no reload) hold what their rails do.</summary>
         static int Cap(object ws)
         {
-            int n = R.I(R.F(R.F(ws, "_vwp"), "_maxAmmoCount"));
+            var vwp = R.F(ws, "_vwp");
+            int n = R.I(R.F(vwp, "_maxAmmoCount"));
+            // A gun / CIWS without a magazine is refilled to its own rounds (_internalAmmoCount = RoundsLoaded of its ini), not to _maxAmmoCount. A gun pod takes the gun from the
+            // game's library (GSh-23L: 10000 rounds) and its own ini sets only RoundsLoaded (250): _maxAmmoCount stays 10000, the capacity is the 250.
+            try
+            {
+                var t = R.S(R.F(ws, "_weaponType"));
+                if ((t == "Gun" || t == "CIWS") && R.F(vwp, "_associatedMagazine") == null)
+                {
+                    int own = R.I(R.F(vwp, "_internalAmmoCount"));
+                    if (own > 1) return own;
+                }
+            }
+            catch { }
             if (n > 0) return n;
             try { return Rails(ws).Count; } catch { return 0; }
         }
@@ -1964,7 +2062,7 @@ namespace AlternativeWeaponsControl
             if (st.IndexOf("/10000)", StringComparison.Ordinal) > 0) st = System.Text.RegularExpressions.Regex.Replace(st, @"\((\d+)/10000\)", "($1)");   // the game's default capacity of a mount that has none of its own
             if (c == 2 && st.Length > 0 && !char.IsLetter(st[0])) st = Loc.F("st.reloading", st);
             if (c == 0 || c == 2) { var sx = SamStatus(ws); if (sx != null) st = sx; }
-            if (c == 7) st = Loc.T("st.sensorsLost");
+            if (c == 7) { var sl = SensorsLost(ws) ? null : SearchLost(ws); st = sl != null ? Loc.F("st.searchLost", sl) : Loc.T("st.sensorsLost"); }
             // the game's status of a launcher whose directors are all off is "Sensors Offline", also for one that needs none (a gun, RBU, bombs): not shown for it
             if ((c == 0 || c == 1) && l != null && WsState(ws).Off && !NeedsSensors(l)) { st = Cap(CatName(c)); if (c == 0) { try { st += R.S(R.Call(ws, "GetLoadedAmmoSuffix")); } catch { } } }
             // not a gun, nothing left (rails and magazine): the game keeps saying "Ready" / "Reloading" for such a launcher
@@ -2061,7 +2159,7 @@ namespace AlternativeWeaponsControl
                 }
                 else foreach (var s in sens) if (s != null && Holds(s, tgt)) { dir = s; break; }
                 if (dir == null) return null;
-                return new KeyValuePair<string, bool>(Cap(R.S(R.Rv(R.P(dir, "DisplayName"))) ?? R.S(R.F(dir, "_systemName")) ?? "director"), false);
+                return new KeyValuePair<string, bool>(DirLabel(dir), false);
             }
             catch { return null; }
         }
@@ -2151,11 +2249,11 @@ namespace AlternativeWeaponsControl
             {
                 // the beta: what the rules say; amber while the box's own rule overrides the others (or only some weapons engage)
                 int ts = TightAirState(unit);
-                bool over = TightAirOverrides(unit), amber = ts == 1 || (ts == 2 && over);
+                bool over = TightAirOverrides(unit), amber = ts == 1 || over;
                 v.TightMark.Visibility = ts > 0 ? Visibility.Visible : Visibility.Hidden;
                 v.TightMark.Fill = WC.B(amber ? WC.Amber : WC.Ok);
                 v.TightBox.BorderBrush = WC.B(ts <= 0 ? WC.Ring : amber ? WC.Amber : WC.Ok);
-                Tip(v.TightRow, Loc.T("tab.onTightTip") + (ts == 1 ? Loc.T("tab.onTightPart") : over ? Loc.T("tab.onTightOver") : "") + TightRulesNote(v.Unit));
+                TipWrapped(v.TightRow, Loc.T("tab.onTightTip") + (ts == 1 ? Loc.T("tab.onTightPart") : over ? Loc.T("tab.onTightOver") : "") + TightRulesNote(v.Unit));
             }
             v.FreeRow.Visibility = R.Is(unit, _tVessel) ? Visibility.Visible : Visibility.Collapsed;
             if (R.Is(unit, _tVessel))
@@ -2177,7 +2275,8 @@ namespace AlternativeWeaponsControl
                 {
                     Chip st; SecPairs(v.Unit, sc, Domains[i], null, out st);
                     Paint(sc.Chips[i], st);
-                    Tip(sc.Chips[i].G, st == AwcPlugin.Chip.None ? null : Loc.F("tip.switchesSection", GroupTip(v.Unit, sc.Tmp, Domains[i], st)));
+                    bool lk = st != AwcPlugin.Chip.None && AllOffline(sc.Ls); Lock(sc.Chips[i], lk);
+                    Tip(sc.Chips[i].G, st == AwcPlugin.Chip.None ? null : lk ? OfflineTip() : Loc.F("tip.switchesSection", GroupTip(v.Unit, sc.Tmp, Domains[i], st)));
                 }
             }
 
@@ -2236,12 +2335,13 @@ namespace AlternativeWeaponsControl
                         st = st == AwcPlugin.Chip.None || st == s ? s : AwcPlugin.Chip.Mixed;
                     }
                     Paint(gr.Chips[i], st);
-                    Tip(gr.Chips[i].G, st == AwcPlugin.Chip.None ? null : GroupTip(unit, gr, d, st));
+                    bool lk = AllOffline(gr.Ls); Lock(gr.Chips[i], lk);
+                    Tip(gr.Chips[i].G, st == AwcPlugin.Chip.None ? null : lk ? OfflineTip() : GroupTip(unit, gr, d, st));
                     foreach (var ac in gr.AmmoChips)
                     {
                         var ast = (ac.Dom & d) != 0 ? st : AwcPlugin.Chip.None;
-                        Paint(ac.Chips[i], ast);
-                        Tip(ac.Chips[i].G, ast == AwcPlugin.Chip.None ? null : Loc.F("tip.switchesGroup", GroupTip(unit, gr, d, ast)));
+                        Paint(ac.Chips[i], ast); Lock(ac.Chips[i], lk);
+                        Tip(ac.Chips[i].G, ast == AwcPlugin.Chip.None ? null : lk ? OfflineTip() : Loc.F("tip.switchesGroup", GroupTip(unit, gr, d, ast)));
                     }
                 }
                 foreach (var m in gr.Members)
@@ -2271,7 +2371,8 @@ namespace AlternativeWeaponsControl
                     {
                         var st = State(unit, m.L, Domains[i]);
                         Paint(m.Chips[i], st);
-                        Tip(m.Chips[i].G, st == AwcPlugin.Chip.None ? null : ChipTip(unit, m.L, Domains[i]));
+                        bool lk = Offline(m.L.Ws); Lock(m.Chips[i], lk);
+                        Tip(m.Chips[i].G, st == AwcPlugin.Chip.None ? null : lk ? OfflineTip() : ChipTip(unit, m.L, Domains[i]));
                     }
                 }
             }
@@ -2317,7 +2418,7 @@ namespace AlternativeWeaponsControl
                     int t = R.I(R.F(s, "_targetChannels")), t0 = Count(R.F(s, "_associatedTargets"));
                     tw += w; uw += w0; tt += t; ut += t0;
                     bool on = R.B(R.Rv(R.P(s, "IsOn"))), bad = R.B(R.Rv(R.P(s, "Inoperable")));
-                    sb.Append("\n").Append(Cap(R.S(R.Rv(R.P(s, "DisplayName"))) ?? R.S(R.F(s, "_systemName")) ?? "?"))
+                    sb.Append("\n").Append(DirLabel(s))
                       .Append(bad ? Loc.T("chan.damaged") : on ? "" : Loc.T("chan.off")).Append(Loc.F("chan.targets", t0, t));
                     if (gr.GuidedAmmo) sb.Append(Loc.F("chan.guidedWeapons", w0, w));
                 }
@@ -2376,7 +2477,7 @@ namespace AlternativeWeaponsControl
             foreach (var s in gr.Dirs)
             {
                 var box = new StackPanel { Margin = new Thickness(0f, 6f, 0f, 0f) };
-                var name = Cap(R.S(R.Rv(R.P(s, "DisplayName"))) ?? R.S(R.F(s, "_systemName")) ?? "?");
+                var name = DirLabel(s);
                 var entry = SensorEntry(s);
                 var head = new StackPanel { Orientation = Orientation.Horizontal };
                 head.Children.Add(entry != null ? (UIElement)DescLink(name, R.S(R.P(entry, "Description")), Loc.T("tip.refDirector"), () => OpenEntry(entry))
@@ -2647,6 +2748,16 @@ namespace AlternativeWeaponsControl
 
         static readonly ConditionalWeakTable<DependencyObject, string> TipCache = new ConditionalWeakTable<DependencyObject, string>();
 
+        /// <summary>A long tooltip in paragraphs: wrapped at 480 px (Tip keeps lines unwrapped), cached like Tip.</summary>
+        static void TipWrapped(DependencyObject e, string tip)
+        {
+            string last;
+            if (TipCache.TryGetValue(e, out last)) { if (last == tip) return; TipCache.Remove(e); }
+            TipCache.Add(e, tip);
+            ToolTipService.SetToolTip(e, tip == null ? null : new TextBlock { Text = tip, TextWrapping = TextWrapping.Wrap, MaxWidth = 480f });
+            if (tip != null) ToolTipService.SetShowDuration(e, int.MaxValue);
+        }
+
         /// <summary>A tooltip set only when it changes (setting it again every refresh makes it flicker).</summary>
         static void Tip(DependencyObject e, string tip)
         {
@@ -2674,7 +2785,7 @@ namespace AlternativeWeaponsControl
                 sb.Append(k++ > 0 ? ", " : "").Append(string.IsNullOrEmpty(l.Loc) ? l.Name : l.Loc).Append(": ")
                   .Append(s == AwcPlugin.Chip.On ? Loc.T("chip.mixedAuto") : s == AwcPlugin.Chip.Forced ? Loc.T("chip.mixedForced") + RuleRefs(unit, l, d, true) : s == AwcPlugin.Chip.Off ? Loc.T("chip.mixedOff") : Loc.T("chip.mixedOrder") + RuleRefs(unit, l, d, false));
             }
-            sb.Append(Loc.T("chip.mixedEnd"));
+            sb.Append(Loc.T("chip.mixedEnd")).Append(Loc.T("chip.rmb"));
             return sb.ToString();
         }
 
@@ -2692,7 +2803,7 @@ namespace AlternativeWeaponsControl
             var pairs = new List<KeyValuePair<Launcher, int>>();
             foreach (var l in gr.Ls)
             {
-                if (State(v.Unit, l, d) == AwcPlugin.Chip.None) continue;
+                if (State(v.Unit, l, d) == AwcPlugin.Chip.None || Offline(l.Ws)) continue;   // an offline system cannot be controlled
                 pairs.Add(new KeyValuePair<Launcher, int>(l, d));
             }
             if (pairs.Count == 0) return;
@@ -2700,10 +2811,25 @@ namespace AlternativeWeaponsControl
             Refresh(v, false);
         }
 
+        void ResetGroup(WeaponsView v, GroupRow gr, int d)
+        {
+            var pairs = new List<KeyValuePair<Launcher, int>>();
+            foreach (var l in gr.Ls) if (State(v.Unit, l, d) != AwcPlugin.Chip.None && !Offline(l.Ws)) pairs.Add(new KeyValuePair<Launcher, int>(l, d));
+            if (pairs.Count == 0) return;
+            ResetToDefault(v.Unit, pairs);
+            Refresh(v, false);
+        }
+
+        /// <summary>Right click on an element (a chip: back to the default).</summary>
+        static void Rmb(UIElement e, Action a)
+        {
+            e.MouseRightButtonUp += (s, ev) => { try { var p = Active; if ((object)p != null) p.ClickSound(); a(); } catch (Exception ex) { Trace("right click: " + ex.Message); } ev.Handled = true; };
+        }
+
         void ClickOne(WeaponsView v, Launcher l, int d)
         {
             var s = State(v.Unit, l, d);
-            if (s == AwcPlugin.Chip.None) return;
+            if (s == AwcPlugin.Chip.None || Offline(l.Ws)) return;
             Cycle(v.Unit, new List<KeyValuePair<Launcher, int>> { new KeyValuePair<Launcher, int>(l, d) });
             Refresh(v, false);
         }

@@ -237,7 +237,7 @@ namespace AlternativeWeaponsControl
                 var guns = R.F(R.F(unit, "_obp"), "_gunWeapons") as IList; if (guns == null) continue;
                 foreach (var g in guns)
                 {
-                    if (!IsPlainGun(g)) continue;
+                    if (!IsPlainGun(g) || Offline(g)) continue;   // an offline gun: nothing of the mod gives it targets
                     bool exec = R.B(R.F(g, "_executingEngageTask"));
                     var taken = exec ? R.F(g, "_takenEngageTask") : null;
                     if (exec && (taken == null || R.B(R.F(taken, "_isAutoAttack")) || PinOf(taken) != null)) continue;   // the AI's or a launcher's own order

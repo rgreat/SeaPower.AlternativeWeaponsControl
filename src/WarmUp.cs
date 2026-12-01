@@ -141,13 +141,20 @@ namespace AlternativeWeaponsControl
         /// began, so the game itself marks the cycle ready when it ends and the launcher is not usable during it (as before).</summary>
         static void WarmRails(object ws)
         {
-            bool was = R.B(R.P(ws, "IsHot"));
-            R.Call(ws, "WarmUp");
-            if (!was && CycleModel() && R.B(R.P(ws, "IsHot")) && !R.B(R.F(ws, "_isReloading")))
+            R.Call(ws, "WarmUp");   // the cycle model: the count ran BEFORE the load (CountFirst), as in the game's own flow; WarmUp only makes the launcher hot
+        }
+
+        /// <summary>Cycle model, the game's own order: a launcher with empty rails counts its reload cycle first, the rails are loaded after it
+        /// (WeaponSystemLauncher.WaitForReloadCycle -> StartReload, then triggerLoadSystem). True while that count is still to run or running: the load waits.</summary>
+        static bool CountFirst(object ws)
+        {
+            if (!CycleModel() || Loaded(ws) > 0 || R.B(R.F(ws, "_reloadCycleReady"))) return false;
+            if (!R.B(R.F(ws, "_isReloading")))
             {
                 R.Call(ws, "StartReload", false);
-                if (_debug) Trace("sam warm-up count started (cycle model) " + SamName(ws));
+                if (_debug) Trace("sam count before the load (cycle model) " + SamName(ws));
             }
+            return true;
         }
 
         /// <summary>Cold: no reload count, not hot (the box goes with it).</summary>
@@ -172,6 +179,13 @@ namespace AlternativeWeaponsControl
                 Box b; _warmBox.TryGetValue(ws, out b);
                 if (b != null && b.Btn) { b.Btn = false; if (_debug) Trace("sam button: ready ON dropped, the last missile is gone " + SamName(ws)); }   // the button holds the missiles on the rails, not the reloading
                 bool need = Demand(ws, b, MissionTime(), true);
+                if (CycleModel())
+                {
+                    // the game's own order after a salvo: the reload count runs on the empty rails, the load comes after it (with a demand), as for its own orders
+                    if (need && MagazineCount(ws) > 0) Charge(ws, "launch: demand (load after the count)");
+                    else _warmBox.Remove(ws);
+                    return;
+                }
                 GoCold(ws);
                 if (need && MagazineCount(ws) > 0) Charge(ws, "launch: demand");
             }
@@ -186,8 +200,9 @@ namespace AlternativeWeaponsControl
                 var ws = __instance;
                 Box b;
                 bool has = _warmBox.TryGetValue(ws, out b);
-                if (!has && !CanWarm(ws)) return;   // tubes, guns, launchers without a warm-up: nothing here (this runs for every launcher every frame)
-                if (_debug) WarmTrace(ws, has ? b : null);
+                if (!has && !CanWarm(ws)) return;
+                if (Offline(ws)) { if (_debug) TraceLimited("offst" + RuntimeHelpers.GetHashCode(ws), 30f, "sam offline (the game's _isOffline): " + SamName(ws)); if (has) { _warmBox.Remove(ws); if (_debug) Trace("sam offline: the mod lets go of " + SamName(ws)); } return; }   // an offline system: nothing of the mod touches it   // tubes, guns, launchers without a warm-up: nothing here (this runs for every launcher every frame)
+                if (_debug) { WarmTrace(ws, has ? b : null); SamIdleDiag(ws); }
                 if (has && b.Unload) { UnloadStep(ws, b); return; }
                 if (_inst != null && _inst._samKeep != null && _inst._samKeep.Value && R.B(R.F(ws, "_triggerShutDown")) && R.B(R.P(ws, "IsHot")) && Idle(ws))
                     R.SetF(ws, "_triggerShutDown", false);   // the game's "idle: unload the rails" waits while the launcher is hot
@@ -215,13 +230,19 @@ namespace AlternativeWeaponsControl
                     {
                         // the game's order flow of a cold launcher counts first (on empty rails) and loads the rails after the count. The agreed order: the load
                         // animation opens the reload, the count runs on / after it. The load is started now; the count goes on (the game does the same on a repeated salvo).
-                        if (reloading && loaded == 0 && Idle(ws) && R.F(ws, "_ammoForEngage") != null && MagazineCount(ws) > 0) R.Call(ws, "triggerLoadSystem");
+                        if (!CycleModel() && reloading && loaded == 0 && Idle(ws) && R.F(ws, "_ammoForEngage") != null && MagazineCount(ws) > 0) R.Call(ws, "triggerLoadSystem");   // cycle model: the game counts, then loads
                         return;                                  // the rest is the game's own flow of the order
                     }
                 }
                 if (reloading)
                 {
                     // a count on empty rails is not a warm-up (see LaunchPostfix); the demand is asked fresh: the game starts such a count for its own prep / order
+                    if (CycleModel())
+                    {
+                        // the count on the empty rails is the game's reload cycle: it runs; with a demand the rails are loaded when it is over
+                        if (loaded == 0 && Idle(ws) && !IsEngaging(ws) && !b.Pending && Demand(ws, b, now, true) && MagazineCount(ws) > 0) Charge(ws, "count on empty rails: demand (load after it)");
+                        return;
+                    }
                     if (loaded == 0 && Idle(ws) && !IsEngaging(ws) && !b.Pending)
                     {
                         bool wanted = Demand(ws, b, now, true);
@@ -243,6 +264,7 @@ namespace AlternativeWeaponsControl
                 if (b.Pending)
                 {
                     if (now < PauseEnd(ws)) return;   // the pause after an unloading
+                    if (CountFirst(ws)) return;        // cycle model: the reload count on the empty rails first, the load after it
                     var rails = Rails(ws);
                     if (loaded < rails.Count && MagazineCount(ws) > 0)
                     {
@@ -296,8 +318,10 @@ namespace AlternativeWeaponsControl
             }
             if (!R.B(R.F(ws, "_triggerShutDown")) && Idle(ws))
             {
-                bool again = b.Recharge || NeedHot(ws);
-                if (b.Real) StartPause(ws);   // the missiles stay down for a while before they go up again
+                string why = b.Recharge ? "Reload" : NeedHotWhy(ws);   // after a put away: loaded again only for a reason from outside (an order, a target, an aircraft coming in)
+                bool again = why != null;
+                if (_debug) Trace("sam unload done " + SamName(ws) + ": " + (again ? "load again (" + why + ")" : "stays down"));
+                if (b.Real && !CycleModel()) StartPause(ws);   // the missiles stay down for a while before they go up again (cycle model: the reload count before the next load does that)
                 b.Unload = false; b.Started = false; b.Recharge = false; b.Real = false;
                 R.SetP(ws, "IsHot", false);
                 ClearCycle(ws);
@@ -337,16 +361,43 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { Trace("sam orders: " + e.Message); }
         }
 
-        static bool NeedHot(object ws)
+        /// <summary>The unit has an open engage order (a live target) for one of the missiles in the launcher's magazine.</summary>
+        static bool OpenOrderFor(object ws, object bo)
+        {
+            try
+            {
+                var tasks = R.F(bo, "_currentEngageTasks") as IList;
+                if (tasks == null || tasks.Count == 0) return false;
+                var mag = Magazine(ws);
+                var list = mag == null ? null : R.F(mag, "_ammunitionList") as IList;
+                if (list == null) return false;
+                var names = new List<string>();
+                foreach (var a in list) { var n = R.S(R.F(R.F(a, "_ap"), "_ammunitionFileName")); if (n != null) names.Add(n); }
+                foreach (var t in tasks)
+                {
+                    if (t == null || !names.Contains(R.S(R.F(t, "_ammoId")))) continue;
+                    var tg = R.F(t, "_targetObject");
+                    if (tg != null && !R.B(R.P(tg, "IsDestroyed"))) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static bool NeedHot(object ws) { return NeedHotWhy(ws) != null; }
+
+        /// <summary>The reason from outside the launcher that wants hot missiles (for the trace), or null when there is none.</summary>
+        static string NeedHotWhy(object ws)
         {
             try
             {
                 var bo = R.F(ws, "_baseObject");
-                if (bo == null || R.B(R.P(bo, "IsDestroyed"))) return false;
-                var held = R.F(bo, "_weaponStatus"); if (held != null && held.ToString() == "Hold") return false;
+                if (bo == null || R.B(R.P(bo, "IsDestroyed"))) return null;
+                var held = R.F(bo, "_weaponStatus"); if (held != null && held.ToString() == "Hold") return null;
                 // the game's own request to ready the launcher (AI.PrepareLaunchersForClosingThreats -> RequestPrep: a target is about to come into range)
                 var pAmmo = R.F(ws, "_prepAmmo"); var pTgt = R.F(ws, "_prepTarget");
-                if (pAmmo != null && pTgt != null && !R.B(R.P(pTgt, "IsDestroyed"))) return true;
+                // (the game drops its request 2 s after it was made: an older one left in the fields is no request)
+                if (pAmmo != null && pTgt != null && !R.B(R.P(pTgt, "IsDestroyed")) && MissionTime() - Convert.ToDouble(R.F(ws, "_prepRequestedTime") ?? -1000.0) <= 2.0) return "the game's prep for " + UName(pTgt);
                 // the game's AI (AI.cs ~705-726) warms up ALL launchers on every cycle while its list of possible targets holds an air unit or a missile
                 // aimed at a non-airborne target (no range test: the list is the contacts known as hostile). That is its own demand for hot missiles.
                 var ai0 = R.F(bo, "_ai");
@@ -356,8 +407,8 @@ namespace AlternativeWeaponsControl
                     {
                         var k = de.Key;
                         if (k == null || R.B(R.P(k, "IsDestroyed"))) continue;
-                        if (R.B(R.V(k, "IsAirUnit"))) return true;
-                        if (IsMissileAtSurface(k)) return true;
+                        if (R.B(R.V(k, "IsAirUnit"))) return "hostile aircraft known: " + UName(k);
+                        if (IsMissileAtSurface(k)) return "missile at a surface target: " + UName(k);
                     }
                 var mag = Magazine(ws);
                 var list = mag == null ? null : R.F(mag, "_ammunitionList") as IList;
@@ -369,15 +420,14 @@ namespace AlternativeWeaponsControl
                     {
                         if (t == null || !names.Contains(R.S(R.F(t, "_ammoId")))) continue;
                         var tg = R.F(t, "_targetObject");
-                        if (tg != null && !R.B(R.P(tg, "IsDestroyed"))) return true;
+                        if (tg != null && !R.B(R.P(tg, "IsDestroyed"))) return "open order at " + UName(tg);
                     }
                 var me = _inst;
                 var ai = R.F(bo, "_ai");
-                var procs = ai == null ? null : R.F(ai, "_processedObjects") as IList;
-                if (me != null && me._samAutoRange != null && procs != null && procs.Count > 0 && UnknownAirClosing(ai, bo, procs, me._samAutoRange.Value)) return true;
+                if (me != null && me._samAutoRange != null && AirClosing(bo, me._samAutoRange.Value)) return "aircraft (unknown / hostile) coming in";
             }
             catch { }
-            return false;
+            return null;
         }
 
         /// <summary>A missile whose target is not airborne (the game's AI warms the launchers up for it too).</summary>
@@ -419,6 +469,67 @@ namespace AlternativeWeaponsControl
                 if (IsEngaging(ws) || Loaded(ws) == 0) TraceOrders(ws, "state change");
             }
             catch { }
+        }
+
+        static MethodInfo _miDiagAmmoFor, _miDiagHandled;
+
+        /// <summary>Debug: a loaded, hot launcher that has no order while the AI knows a hostile air target - why the AI gives it none (once per 5 s per launcher):
+        /// the distance against the missile's launch ranges, whether the AI's ammunition choice for the target holds the missile, whether the AI counts the target
+        /// as handled already, and the unit's open orders at it.</summary>
+        static void SamIdleDiag(object ws)
+        {
+            try
+            {
+                if (Loaded(ws) == 0 || IsEngaging(ws) || !R.B(R.P(ws, "IsHot"))) return;
+                if (!TraceDue("samidle" + RuntimeHelpers.GetHashCode(ws), 5f)) return;
+                var bo = R.F(ws, "_baseObject"); var ai = R.F(bo, "_ai");
+                var pt = ai == null ? null : R.F(ai, "_possibleTargetsWithPriorities") as IDictionary;
+                if (pt == null || pt.Count == 0) return;
+                var ap = R.F(R.F(ws, "_ammunitionOnWeapon"), "_ap"); string mine = R.S(R.F(ap, "_ammunitionFileName"));
+                if (ap == null || mine == null) return;
+                var rr = R.F(ap, "_launchRangesInUnity"); float minR = 0f, maxR = 0f;
+                if (rr is UnityEngine.Vector2) { minR = ((UnityEngine.Vector2)rr).x * NmPerUnit; maxR = ((UnityEngine.Vector2)rr).y * NmPerUnit; }
+                const BindingFlags inst = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                if (_miDiagAmmoFor == null) _miDiagAmmoFor = ai.GetType().GetMethod("AmmoForTarget", inst);
+                if (_miDiagHandled == null) _miDiagHandled = ai.GetType().GetMethod("CheckIfAlreadyHandled", inst);
+                var myPos = (UnityEngine.Vector3)R.V(R.V(bo, "transform"), "position");
+                var sb = new System.Text.StringBuilder();
+                foreach (DictionaryEntry de in pt)
+                {
+                    var k = de.Key;
+                    if (k == null || R.B(R.P(k, "IsDestroyed")) || !R.B(R.V(k, "IsAirUnit"))) continue;
+                    var d = (UnityEngine.Vector3)R.V(R.V(k, "transform"), "position") - myPos; d.y = 0f;
+                    float nm = d.magnitude * NmPerUnit;
+                    string ammoOk = "?", handled = "?";
+                    try { var l = new List<string>(); _miDiagAmmoFor.Invoke(ai, new object[] { k, l, true }); ammoOk = l.Contains(mine) ? "yes" : "no (" + string.Join(",", l.ToArray()) + ")"; } catch { }
+                    try { handled = R.B(_miDiagHandled.Invoke(ai, new object[] { k, 0f, 0f, true, false, false })) ? "yes" : "no"; } catch { }
+                    int orders = 0; var tasks = R.F(bo, "_currentEngageTasks") as IList;
+                    if (tasks != null) foreach (var t in tasks) if (t != null && ReferenceEquals(R.F(t, "_targetObject"), k)) orders++;
+                    sb.Append(" | ").Append(UName(k)).Append(' ').Append(nm.ToString("0.0")).Append(" nm (launch ").Append(minR.ToString("0.0")).Append('-').Append(maxR.ToString("0.0"))
+                      .Append(") ammo for it: ").Append(ammoOk).Append(", handled: ").Append(handled).Append(", orders at it: ").Append(orders)
+                      .Append(", crew: ").Append(CrewState(ai, k)).Append(SightDiag(ws, k));
+                }
+                if (sb.Length > 0) Trace("sam idle " + SamName(ws) + " (" + mine + " loaded, no order)" + sb);
+            }
+            catch (Exception e) { TraceLimited("samidleErr", 30f, "sam idle diag: " + e.GetType().Name + " " + e.Message); }
+        }
+
+        /// <summary>Debug: what the unit's crew has done with the contact (the game's reaction time): processed (assessed: every weapon may take it), automatic-only (only
+        /// the automatic mounts - guns, CIWS - may engage it so far), being assessed, or not taken up.</summary>
+        static string CrewState(object ai, object k)
+        {
+            try
+            {
+                var procs = R.F(ai, "_processedObjects") as IList;
+                var autoOnly = R.F(ai, "_automaticOnlyTargets") as System.Collections.IEnumerable;
+                int uid = R.I(R.P(k, "UniqueID"));
+                bool ao = false; if (autoOnly != null) foreach (var x in autoOnly) if (R.I(x) == uid) { ao = true; break; }
+                if (procs != null && procs.Contains(k)) return ao ? "automatic mounts only (being assessed)" : "assessed";
+                var being = R.F(ai, "_objectsBeingProcessed") as IList;
+                if (being != null) foreach (var t in being) if (t != null && ReferenceEquals(R.F(t, "Item1"), k)) return "being assessed";
+                return "not taken up";
+            }
+            catch (Exception e) { return "? " + e.Message; }
         }
 
         static object Magazine(object ws) { return R.F(R.F(ws, "_vwp"), "_associatedMagazine"); }
@@ -513,7 +624,7 @@ namespace AlternativeWeaponsControl
             else if (busy && loaded >= wi.Rails.Count) { wi.St = 1; for (int i = 0; i < wi.Rails.Count; i++) wi.Rails[i] = false; }
             else if (loaded > 0 && loaded >= wi.Rails.Count) wi.St = 3;
             else if (loaded > 0) wi.St = 2;
-            else if (has && bx.Pending || hot && (R.B(R.F(ws, "_isReloading")) || !Idle(ws))) wi.St = 1;
+            else if (has && bx.Pending || (hot || IsEngaging(ws)) && (R.B(R.F(ws, "_isReloading")) || !Idle(ws))) wi.St = 1;   // also the game's own order on a cold launcher: it counts, then loads (not hot in the cycle model)
             if (has && bx.Until > 0.0 && loaded > 0) wi.Left = (float)Math.Max(0.0, bx.Until - MissionTime());
             return wi;
         }
@@ -523,19 +634,43 @@ namespace AlternativeWeaponsControl
         {
             try
             {
+                if (Offline(ws)) return;
                 var wi = WarmState(ws);
                 if (wi.St == 0) { if (_debug) Trace("sam button: ready ON " + SamName(ws)); Charge(ws, "button"); Box b; if (_warmBox.TryGetValue(ws, out b)) b.Btn = true; return; }
                 if (IsEngaging(ws)) { if (_debug) Trace("sam button: ready OFF ignored, engaging " + SamName(ws)); return; }
                 if (_debug) Trace("sam button: ready OFF " + SamName(ws));
-                Box bx; if (_warmBox.TryGetValue(ws, out bx)) bx.Btn = false;
+                DropLoadRequests(ws);
                 StartUnload(ws, false);
             }
             catch (Exception e) { Trace("warm: " + e.Message); }
         }
 
+        /// <summary>The player puts the missiles away: every request to load them that is still waiting goes with it - the button's own (Btn, a load not done yet, the
+        /// cached demand) and the game's: a top-up of the rails after the reload count (_topUpAfterReload, set by the game's TryTopUpRails after a launch or a prep),
+        /// and that count itself when it only waits to load (_awaitingReloadCycle / the top-up). The next order from empty rails pays the cycle again (ClearCycle after the unload).</summary>
+        static void DropLoadRequests(object ws)
+        {
+            var sb = _debug ? new System.Text.StringBuilder() : null;
+            Box b;
+            if (_warmBox.TryGetValue(ws, out b))
+            {
+                if (sb != null && (b.Btn || b.Pending || b.Need || b.Recharge)) sb.Append(" mod(").Append(b.Btn ? "button " : "").Append(b.Pending ? "load " : "").Append(b.Need ? "demand " : "").Append(b.Recharge ? "reload" : "").Append(')');
+                b.Btn = false; b.Pending = false; b.Need = false; b.NeedAt = 0.0; b.Recharge = false;
+            }
+            bool topUp = R.B(R.F(ws, "_topUpAfterReload")), awaiting = R.B(R.F(ws, "_awaitingReloadCycle"));
+            if (topUp || awaiting)
+            {
+                if (sb != null) sb.Append(" game(").Append(topUp ? "top-up after the count " : "").Append(awaiting ? "count before a load" : "").Append(')');
+                R.SetF(ws, "_topUpAfterReload", false); R.SetF(ws, "_sameTypeTopUp", false); R.SetF(ws, "_awaitingReloadCycle", false);
+                if (R.B(R.F(ws, "_isReloading"))) ResetReload(ws);   // the count only waited to load the rails
+            }
+            if (sb != null) Trace("sam put away: load requests dropped " + SamName(ws) + (sb.Length > 0 ? ":" + sb : ": none"));
+        }
+
         /// <summary>The missiles go onto the rails; the warm-up (the reload count) runs on the rails.</summary>
         static void Charge(object ws, string src = null)
         {
+            if (Offline(ws)) { if (_debug) TraceLimited("off" + RuntimeHelpers.GetHashCode(ws), 5f, "sam charge refused: the game has the launcher Offline (_isOffline) " + SamName(ws) + " src=" + (src ?? "?")); return; }   // an offline system cannot be controlled
             if (_debug) Trace("sam charge " + SamName(ws) + " src=" + (src ?? "?"));
             bool hotBefore = R.B(R.P(ws, "IsHot"));
             Box b;
@@ -559,6 +694,7 @@ namespace AlternativeWeaponsControl
         {
             try
             {
+                if (Offline(ws)) return;
                 if (IsEngaging(ws)) { if (_debug) Trace("sam button: Reload ignored, engaging " + SamName(ws)); return; }
                 if (ReloadBusy(ws)) { if (_debug) Trace("sam button: Reload ignored, busy " + SamName(ws)); return; }   // a reload (or a separate unload / load) is already going: the button is grey, a press must not restart anything
                 bool onRails = Loaded(ws) > 0 || R.F(ws, "_ammunitionOnWeapon") != null;
@@ -571,7 +707,7 @@ namespace AlternativeWeaponsControl
 
         // ------------------------------------------------------------------ load / unload animation
         // The animations (MoveMissileUp / Down) move the missiles between the ammunition's LoadedPosition and UnloadedPosition for the
-        // launcher's system name ([Launchers] in the ammunition file). When the name is not there (SA-N-1A launcher, SA-N-1 entry),
+        // launcher's system name ([Launchers] in the ammunition file). When the name is not there (in 0.9.3: the FQF-1200 / 1200D / 2500 mortars, RBU1000 entry),
         // the game uses zeros: the missiles do not move at all. The nearest entry is given to the animation instead.
         static void AnimLoadPostfix(object __instance) { FixAnim(__instance, true); }
         static void AnimUnloadPostfix(object __instance) { FixAnim(__instance, false); }
@@ -580,7 +716,7 @@ namespace AlternativeWeaponsControl
         {
             try
             {
-                if (_inst == null || _inst._samAnim == null || !_inst._samAnim.Value) return;
+                if (_inst == null || _inst._loadAnim == null || !_inst._loadAnim.Value) return;
                 var anim = R.F(ws, load ? "_loadAmmunitionAnimation" : "_unloadAmmunitionAnimation");
                 if (anim == null) return;
                 var ammo = load ? (R.F(ws, "_spawnedAmmunition") ?? R.F(ws, "_ammunitionOnWeapon")) : (R.F(ws, "_ammunitionOnWeapon") ?? R.F(ws, "_spawnedAmmunition"));
@@ -626,32 +762,55 @@ namespace AlternativeWeaponsControl
                 var bo = R.F(__instance, "_baseObject");
                 if (bo == null || R.B(R.P(bo, "IsDestroyed"))) return;
                 var ws = R.F(bo, "_weaponStatus"); if (ws != null && ws.ToString() == "Hold") return;
-                var procs = R.F(__instance, "_processedObjects") as IList; if (procs == null || procs.Count == 0) return;
+                // open engage orders (any target: aircraft, ships, land) for the ammunition of a cold launcher: it is charged too, not only the launcher the game gave the
+                // first order to (the game hands its orders to one launcher at a time; the other one stayed cold until the first had fired its salvo)
+                foreach (var l in CachedLaunchers(bo, W(bo)))
+                {
+                    var lw = l.Ws;
+                    if (!CanWarm(lw) || R.B(R.P(lw, "IsHot")) || R.B(R.F(lw, "_isReloading")) || IsEngaging(lw) || !Idle(lw) || Loaded(lw) > 0 || MagazineCount(lw) <= 0) continue;
+                    Box bx; if (_warmBox.TryGetValue(lw, out bx) && (bx.Pending || bx.Unload)) continue;
+                    if (!OpenOrderFor(lw, bo)) continue;
+                    if (_debug) Trace("auto charge: " + R.S(R.Call(bo, "getUIDAndName")) + " " + SamName(lw) + ": an open engage order for its missiles");
+                    Charge(lw, "auto-charge: engage order");
+                }
                 var launchers = new List<Launcher>();
                 foreach (var l in CachedLaunchers(bo, W(bo)))
                     if ((l.Domains & DAir) != 0 && CanWarm(l.Ws) && State(bo, l, DAir) != Chip.Off && WarmState(l.Ws).St == 0 && !R.B(R.P(l.Ws, "IsHot"))) launchers.Add(l);
                 if (launchers.Count == 0) return;
-                if (!UnknownAirClosing(__instance, bo, procs, me._samAutoRange.Value)) return;
-                if (_debug) Trace("auto charge: " + R.S(R.Call(bo, "getUIDAndName")) + " launchers=" + launchers.Count);
+                if (!AirClosing(bo, me._samAutoRange.Value)) return;
+                if (_debug) { var sbn = new System.Text.StringBuilder(); foreach (var l in launchers) sbn.Append(' ').Append(R.S(R.F(l.Ws, "_systemName"))).Append(" #").Append(l.Index).Append(Offline(l.Ws) ? " (Offline)" : ""); Trace("auto charge: " + R.S(R.Call(bo, "getUIDAndName")) + " launchers:" + sbn); }
                 foreach (var l in launchers) Charge(l.Ws, "auto-charge");
             }
             catch (Exception e) { Trace("auto charge: " + e.Message); }
         }
 
-        static bool UnknownAirClosing(object ai, object bo, IList procs, float rangeNm)
+        static MethodInfo _miLocalPlotOnly;
+
+        /// <summary>An unknown or hostile aircraft the unit sees now (a live track on the plot its AI reads: its own, or the taskforce's when its datalink lets it) closes in
+        /// within the range. Not the AI's list of processed contacts: the crew's assessment (the reaction time) takes that long that the missiles came too late.</summary>
+        static bool AirClosing(object bo, float rangeNm)
         {
-            var tf = R.V(bo, "_taskforce");
-            var table = R.V(R.V(tf, "PlottingTable"), "LocalVehicles");
-            var myPos = (UnityEngine.Vector3)R.V(R.V(bo, "transform"), "position");
-            foreach (var o in procs)
+            // the plot the unit's AI reads its contacts from (AI.ProcessContacts): its own, or the taskforce's when its datalink lets it (ReactionTime.UsesLocalPlotOnly)
+            object table = null;
+            try
             {
-                if (o == null || R.B(R.V(o, "IsDestroyed")) || !R.B(R.V(o, "IsAirUnit"))) continue;
-                object veh = null;
-                try { var td = table as System.Collections.IDictionary; if (td != null && td.Contains(o)) veh = td[o]; } catch { }
-                if (veh == null) continue;                               // not on the plot: nothing known about it
+                if (_miLocalPlotOnly == null) { var rt = _tObjectBase.Assembly.GetType("SeaPower.ReactionTime"); _miLocalPlotOnly = rt == null ? null : rt.GetMethod("UsesLocalPlotOnly", BindingFlags.Static | BindingFlags.Public); }
+                bool local = _miLocalPlotOnly != null && R.B(_miLocalPlotOnly.Invoke(null, new[] { bo }));
+                table = R.V(R.V(local ? bo : R.V(bo, "_taskforce"), "PlottingTable"), "LocalVehicles");
+            }
+            catch { }
+            var td = table as IDictionary;
+            if (td == null) return false;
+            var myPos = (UnityEngine.Vector3)R.V(R.V(bo, "transform"), "position");
+            var myTf = R.V(bo, "_taskforce");
+            foreach (DictionaryEntry de in td)
+            {
+                var o = de.Key; var veh = de.Value;
+                if (o == null || veh == null || R.B(R.V(o, "IsDestroyed")) || !R.B(R.V(o, "IsAirUnit")) || ReferenceEquals(R.V(o, "_taskforce"), myTf)) continue;
+                if (!R.B(R.V(veh, "HasLiveTrack"))) continue;            // seen now (an old track is no reason to charge)
                 var rel = R.Call(veh, "CurrentRelationship");
                 string rs = rel == null ? "" : rel.ToString();
-                if (rs == "Friendly" || rs == "Neutral" || rs == "Hostile") continue;   // identified: not a threat, or a hostile one - as in the game, its engage order does the warm-up; this is for the unknown ones
+                if (rs == "Friendly" || rs == "Neutral") continue;   // identified as no threat; unknown and hostile ones charge (a hostile one: before the crew has finished assessing it and the game's own warm-up starts)
                 var pos = (UnityEngine.Vector3)R.V(R.V(o, "transform"), "position");
                 var d = pos - myPos; d.y = 0f;                          // from the ship to the aircraft
                 float nm = d.magnitude * NmPerUnit;

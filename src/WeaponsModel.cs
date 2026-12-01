@@ -356,7 +356,7 @@ namespace AlternativeWeaponsControl
                 l.AmmoCls = cls.ToArray();
                 if (l.Domains == 0) continue;
                 if (wt == "Hardpoint") l.Section = 7;   // all the stores of an aircraft: one group, a Fire per ammunition
-                else if (wt == "CIWS") l.Section = 5;
+                else if (wt == "CIWS") l.Section = air ? 4 : 5;   // the cannons and machine guns of aircraft and helicopters (pods too) are CIWS mounts in the game: "GUNS" for them
                 else if (wt == "Gun") l.Section = 4;
                 else
                 {
@@ -442,6 +442,80 @@ namespace AlternativeWeaponsControl
             return res;
         }
 
+        /// <summary>The system is offline (the game's WeaponSystem._isOffline: a mission trigger disables it): nothing of the mod controls it, neither the player's
+        /// controls on the Weapons tab nor the mod's own automatic actions.</summary>
+        internal static bool Offline(object ws) { return ws != null && R.B(R.F(ws, "_isOffline")); }
+        internal static bool AllOffline(List<Launcher> ls) { if (ls == null || ls.Count == 0) return false; foreach (var l in ls) if (!Offline(l.Ws)) return false; return true; }
+
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string> _dirLoc = new System.Runtime.CompilerServices.ConditionalWeakTable<object, string>();
+
+        /// <summary>The name of a director (fire-control sensor) with its place on the ship when the unit has more than one of that name, as the launchers have it
+        /// ("Yatagan Fore" / "Yatagan Aft"; fore / aft by the sensor's object along the hull, port / starboard by its side; a part that is the same for all of them is left out).
+        /// The place is worked out once per sensor.</summary>
+        internal static string DirLabel(object s)
+        {
+            string name = Cap(R.S(R.Rv(R.P(s, "DisplayName"))) ?? R.S(R.F(s, "_systemName")) ?? "director");
+            if (s == null) return name;
+            string loc;
+            if (!_dirLoc.TryGetValue(s, out loc))
+            {
+                loc = "";
+                try
+                {
+                    var unit = R.F(s, "_baseObject") as Component;
+                    var list = unit == null ? null : R.F(R.F(unit, "_obp"), "_sensorSystems") as System.Collections.IEnumerable;
+                    var same = new List<object>();
+                    if (list != null) foreach (var o in list) if (o != null && (Cap(R.S(R.Rv(R.P(o, "DisplayName"))) ?? R.S(R.F(o, "_systemName")) ?? "director")) == name) same.Add(o);
+                    if (same.Count > 1)
+                    {
+                        var ut = unit.transform;
+                        var pos = new Vector3[same.Count]; float maxX = 0f;
+                        // the place of a sensor is its mount (SensorSystem: _mountObject = the named model object or a "Dummy Sensor Mount" at MountPosition);
+                        // the sensor's own object only when the mounts tell nothing (missing or all in one point)
+                        Func<string, Vector3[]> at = f =>
+                        {
+                            var p0 = new Vector3[same.Count];
+                            for (int i = 0; i < same.Count; i++) { var go = R.F(same[i], f) as GameObject; p0[i] = go == null ? new Vector3(float.NaN, 0f, 0f) : ut.InverseTransformPoint(go.transform.position); }
+                            return p0;
+                        };
+                        Func<Vector3[], bool> apart = p0 =>
+                        {
+                            for (int i = 0; i < p0.Length; i++) for (int j = i + 1; j < p0.Length; j++)
+                                if (!float.IsNaN(p0[i].x) && !float.IsNaN(p0[j].x) && (p0[i] - p0[j]).magnitude > 0.005f) return true;
+                            return false;
+                        };
+                        pos = at("_mountObject");
+                        if (!apart(pos)) { var p2 = at("_sensorObject"); if (apart(p2)) pos = p2; }
+                        for (int i = 0; i < same.Count; i++) if (!float.IsNaN(pos[i].x)) maxX = Mathf.Max(maxX, Mathf.Abs(pos[i].x));
+                        var lon = new string[same.Count]; var lat = new string[same.Count];
+                        for (int i = 0; i < same.Count; i++)
+                        {
+                            if (float.IsNaN(pos[i].x)) continue;
+                            lon[i] = pos[i].z >= 0f ? "fore" : "aft";   // the keys are kept, the words are taken at every call (the language may change)
+                            if (maxX > 0f && Mathf.Abs(pos[i].x) > Mathf.Max(maxX * 0.25f, 0.02f)) lat[i] = pos[i].x < 0f ? "port" : "starboard";
+                        }
+                        bool lonVar = false, latVar = false;
+                        for (int i = 1; i < same.Count; i++) { if (lon[i] != lon[0]) lonVar = true; if (lat[i] != lat[0]) latVar = true; }
+                        for (int i = 0; i < same.Count; i++)
+                        {
+                            string l1 = lonVar ? lon[i] : null, l2 = latVar ? lat[i] : null;
+                            string t = l1 == null ? l2 : l2 == null ? l1 : l1 + " " + l2;
+                            if (string.IsNullOrEmpty(t)) t = "#" + (i + 1);   // in one place (or no object): the number tells them apart
+                            string old; if (!_dirLoc.TryGetValue(same[i], out old)) _dirLoc.Add(same[i], t);
+                        }
+                        _dirLoc.TryGetValue(s, out loc);
+                        loc = loc ?? "";
+                    }
+                }
+                catch { loc = ""; }
+                string o2; if (!_dirLoc.TryGetValue(s, out o2)) _dirLoc.Add(s, loc);
+            }
+            if (loc.Length == 0) return name;
+            var parts = loc.Split(' ');
+            for (int i = 0; i < parts.Length; i++) if (parts[i].Length > 0 && parts[i][0] != '#') parts[i] = Loc.T("loc." + parts[i]);
+            return name + " " + Cap(string.Join(" ", parts));
+        }
+
         /// <summary>The centre of the launcher's first preferred firing arc, degrees from the bow (-180..180; 0 = ahead, 180 = astern); false when it has none.</summary>
         static bool ArcCentre(object ws, out float centre)
         {
@@ -480,6 +554,7 @@ namespace AlternativeWeaponsControl
             public bool MaxTurns;                                                   // Max maneuverability: the unit's two aircraft-turn doctrine values are overridden with Max rate (saved with the unit)
             public int[] TurnsPrev;                                                 // what they were before: out of combat (set 0/1, value), in combat (set 0/1, value)
             public bool StrictEmcon;                                                // Strict EMCON: no radar of the unit may be turned on (saved with the unit)
+            public int TightAirSet = -1;                                            // On Tight: engage hostile aircraft (beta, the mod's layer): -1 = the option, 0 / 1 = the player's switch on this unit
             public int FreeAirSet = -1;                                             // On Free: engage approaching fast unidentified aircraft: -1 = the default of the side, 0 / 1 = the player's choice
             public List<Launcher> Cache;                                            // launchers (for the AI hooks)
             public readonly Dictionary<object, int> IndexOf = new Dictionary<object, int>();
@@ -630,6 +705,8 @@ namespace AlternativeWeaponsControl
                 if (rules == null) return true;
                 var dom = _miDomainOf.Invoke(null, new[] { unit });
                 int di = Array.IndexOf(Domains, d);
+                var aeOld = AeEnter(unit);   // the mod's layer over the rules (On Tight: engage hostile aircraft) answers for this unit too
+                try {
                 var free = Enum.Parse(_tWeaponStatus, status);   // (WeaponStatus: Tight = 0, Free = 1, Hold = 2)
                 bool engageable = false;
                 for (int i = 0; i < l.Ammo.Count; i++)
@@ -647,6 +724,7 @@ namespace AlternativeWeaponsControl
                         }
                 }
                 return engageable ? false : nothingToEngage;   // nothing the rules speak about: not blocked (and not forced either)
+                } finally { AeLeave(aeOld); }
             }
             catch (Exception e) { TraceLimited("docallowed", 60f, "auto-engage rules: " + e.Message); return true; }
         }
@@ -877,15 +955,104 @@ namespace AlternativeWeaponsControl
             Switch(unit, pairs, true);
         }
 
+        /// <summary>Right click on a chip: back to the default for these pairs - the player's own Off is cleared and the unit's own rules that cover them and are not in the
+        /// Standing Orders above (Formation / Global) are taken out; when the unit's list is then the same as the one above, its Override goes off. The other launchers keep what they
+        /// did (a narrow rule / the player's Off, as the click does). Release game: only the player's Off (its doctrine switches are shared).</summary>
+        public static void ResetToDefault(object unit, List<KeyValuePair<Launcher, int>> pairs)
+        {
+            if (pairs == null || pairs.Count == 0) return;
+            var w = W(unit); var ls = CachedLaunchers(unit, w);
+            SyncDoctrine(unit, w);
+            var before = new Dictionary<long, bool>();
+            foreach (var l in ls) foreach (var d in Domains) if ((l.Domains & d) != 0) before[(long)l.Index * 64 + d] = Effective(unit, w, l, d);
+            var mine = new HashSet<long>();
+            foreach (var p in pairs) { mine.Add((long)p.Key.Index * 64 + p.Value); SetOff(w, p.Key.Index, p.Value, false); }
+            int removed = 0; bool overrideOff = false;
+            if (!_legacy && RulesAvailable)
+            {
+                try
+                {
+                    var set = RuleSet(unit);
+                    var parent = set == null ? null : R.P(set, "ParentSetting");
+                    var own = set == null ? null : R.P(set, "Rules") as IList;
+                    if (set != null && R.B(R.P(set, "IsSet")) && own != null)
+                    {
+                        var above = parent == null ? null : R.P(parent, "ResolvedRules") as IEnumerable;
+                        var aboveSer = new List<string>();
+                        if (above != null) foreach (var r in above) aboveSer.Add(RuleKey(r));
+                        var pool = new List<string>(aboveSer);
+                        int dom = Convert.ToInt32(_miDomainOf.Invoke(null, new[] { unit }));
+                        for (int i = own.Count - 1; i >= 0; i--)
+                        {
+                            var rule = own[i];
+                            if (!RuleTouches(rule, dom, pairs)) continue;   // the whole rule goes, also when only a part of it is about these weapons
+                            string k = RuleKey(rule);
+                            if (parent != null && pool.Remove(k)) continue;   // a copy of a rule above: it stays
+                            own.RemoveAt(i); removed++;
+                        }
+                        if (parent != null && own.Count == aboveSer.Count)
+                        {
+                            bool same = true;
+                            for (int i = 0; i < own.Count && same; i++) same = RuleKey(own[i]) == aboveSer[i];
+                            if (same) { R.SetP(set, "IsSet", false); overrideOff = true; }   // nothing of its own left: it follows the Standing Orders above again
+                        }
+                        if (removed > 0 && !overrideOff) { try { R.Call(set, "NotifyRulesChanged"); } catch { } }
+                    }
+                }
+                catch (Exception e) { Trace("reset to default: " + e.Message); }
+            }
+            // the other launchers keep what they did
+            var keep = new List<KeyValuePair<Launcher, int>>();
+            foreach (var l in ls)
+                foreach (var d in Domains)
+                {
+                    long k = (long)l.Index * 64 + d; bool was;
+                    if ((l.Domains & d) == 0 || mine.Contains(k) || !before.TryGetValue(k, out was)) continue;
+                    bool now = Effective(unit, w, l, d);
+                    if (was && !now) keep.Add(new KeyValuePair<Launcher, int>(l, d));
+                    else if (!was && now) SetOff(w, l.Index, d, true);
+                }
+            if (keep.Count > 0) AllowByRules(unit, keep);
+            w.SnapInit = false; SyncDoctrine(unit, w);
+            Trace("reset to default: " + R.S(R.Call(unit, "getUIDAndName")) + " " + pairs.Count + " chip(s), " + removed + " own rule(s) out" + (overrideOff ? ", Override off" : "") + (keep.Count > 0 ? ", kept " + keep.Count : ""));
+        }
+
+        /// <summary>Does the rule speak about any of these launcher / domain pairs: the shooter domain and a target category of the domain, and a weapon class of the pair's
+        /// ammunition, or the ammunition itself named (included or excluded) - any part of it.</summary>
+        static bool RuleTouches(object rule, int dom, List<KeyValuePair<Launcher, int>> pairs)
+        {
+            if ((Convert.ToInt32(R.F(rule, "DomainMask")) & (1 << dom)) == 0) return false;
+            int wm = Convert.ToInt32(R.F(rule, "WeaponMask")), tm = Convert.ToInt32(R.F(rule, "TargetMask"));
+            var inc = R.F(rule, "IncludeAmmo") as ICollection<string>; var exc = R.F(rule, "ExcludeAmmo") as ICollection<string>;
+            foreach (var p in pairs)
+            {
+                int cats = 0; foreach (var c in DomainCats[Array.IndexOf(Domains, p.Value)]) cats |= 1 << c;
+                if ((tm & cats) == 0) continue;
+                for (int a = 0; a < p.Key.Ammo.Count; a++)
+                {
+                    if ((p.Key.AmmoDom[a] & p.Value) == 0) continue;
+                    if ((wm & p.Key.AmmoCls[a]) != 0) return true;
+                    if (inc != null && inc.Contains(p.Key.Ammo[a]) || exc != null && exc.Contains(p.Key.Ammo[a])) return true;
+                }
+            }
+            return false;
+        }
+
+        static string RuleKey(object rule)
+        {
+            try { var s = R.Call(rule, "Serialize") as string; if (s != null) return s; } catch { }
+            return R.F(rule, "Policy") + "|" + R.F(rule, "DomainMask") + "|" + R.F(rule, "WeaponMask") + "|" + R.F(rule, "TargetMask");
+        }
+
         /// <summary>Tooltip text of a chip.</summary>
         public static string ChipTip(object unit, Launcher l, int d, string whom = null)
         {
             int di = Array.IndexOf(Domains, d);
             var st = State(unit, l, d);
             if (whom == null) whom = Loc.T("chip.thisLauncher");
-            if (st == Chip.Forced) return Loc.F("chip.forced", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + RulesNote(unit, l, d);
-            if (st == Chip.On) return Loc.F("chip.on", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + RulesNote(unit, l, d);
-            if (st == Chip.Off) return Loc.F("chip.off", Loc.T("dom." + di), whom) + RulesNote(unit, l, d);
+            if (st == Chip.Forced) return Loc.F("chip.forced", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
+            if (st == Chip.On) return Loc.F("chip.on", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
+            if (st == Chip.Off) return Loc.F("chip.off", Loc.T("dom." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
             var sb = new StringBuilder(Loc.F("chip.order", Loc.T("dom." + di)));
             if (_legacy)
             {
@@ -894,14 +1061,14 @@ namespace AlternativeWeaponsControl
                 for (int i = 0; i < b.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Loc.F("chip.orderItem", ItemLabels[b[i]]));
             }
             else sb.Append(Loc.T("chip.orderNo")).Append(RuleRefs(unit, l, d, false));
-            sb.Append(Loc.F("chip.orderEnd", whom));
+            sb.Append(Loc.F("chip.orderEnd", whom)).Append(Loc.T("chip.rmb"));
             if (!_legacy) sb.Append(RulesNote(unit, l, d));
             return sb.ToString();
         }
 
         // ------------------------------------------------------------------ the mission save
 
-        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
+        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", TightAirKey = "AlternativeWeaponsControl_TightHostileAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
 
         static void UnitSavePostfix(object __instance, object ini, string sectionName)
         {
@@ -911,6 +1078,7 @@ namespace AlternativeWeaponsControl
                 UnitW w;
                 R.Call(ini, "writeValue", sectionName, VersionKey, AwcPlugin.PluginVersion);
                 if (UnitsW.TryGetValue(__instance, out w) && w.FreeAirSet >= 0) R.Call(ini, "writeValue", sectionName, FreeAirKey, w.FreeAirSet.ToString());
+                if (UnitsW.TryGetValue(__instance, out w) && w.TightAirSet >= 0) R.Call(ini, "writeValue", sectionName, TightAirKey, w.TightAirSet.ToString());
                 if (UnitsW.TryGetValue(__instance, out w) && w.StrictEmcon) R.Call(ini, "writeValue", sectionName, EmconKey, "1");
                 if (UnitsW.TryGetValue(__instance, out w) && w.MaxTurns && w.TurnsPrev != null) R.Call(ini, "writeValue", sectionName, MaxTurnsKey, string.Join(",", Array.ConvertAll(w.TurnsPrev, x => x.ToString())));
                 if (UnitsW.TryGetValue(__instance, out w) && w.TurnsLevel != 2) R.Call(ini, "writeValue", sectionName, MaxTurnsLevelKey, w.TurnsLevel.ToString());
@@ -941,6 +1109,7 @@ namespace AlternativeWeaponsControl
                   if (pp != null && pp.Length == 4 && int.TryParse(pp[0], out t0) && int.TryParse(pp[1], out t1) && int.TryParse(pp[2], out t2) && int.TryParse(pp[3], out t3)) { var uw = W(__instance); uw.MaxTurns = true; _maxTurnsAny = true; uw.TurnsPrev = new[] { t0, t1, t2, t3 }; } }
                 { var ml = R.Call(ini, "readValue", sectionName, MaxTurnsLevelKey, "", false) as string; int lv; if (int.TryParse(ml, out lv) && lv >= 0 && lv <= 3) W(__instance).TurnsLevel = lv; }
                 { var fa = R.Call(ini, "readValue", sectionName, FreeAirKey, "", false) as string; if (fa == "1" || fa == "0") W(__instance).FreeAirSet = fa == "1" ? 1 : 0; }
+                { var ta = R.Call(ini, "readValue", sectionName, TightAirKey, "", false) as string; if (ta == "1" || ta == "0") W(__instance).TightAirSet = ta == "1" ? 1 : 0; }
                 if ((R.Call(ini, "readValue", sectionName, EmconKey, "", false) as string) == "1") { var uw = W(__instance); uw.StrictEmcon = true; _trimAny = true; var rs = R.Call(ini, "readValue", sectionName, EmconOffKey, "", false) as string; if (!string.IsNullOrEmpty(rs)) foreach (var part in rs.Split(',')) { int ix; if (int.TryParse(part, out ix)) uw.EmconOff.Add(ix); } }
                 var s = R.Call(ini, "readValue", sectionName, SaveKey, "", false) as string;
                 if (string.IsNullOrEmpty(s)) return;

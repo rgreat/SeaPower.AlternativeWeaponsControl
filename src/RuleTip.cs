@@ -37,15 +37,26 @@ namespace AlternativeWeaponsControl
                 if (rules == null) { TraceLimited("rn-null", 60f, "rule note: the unit has no rule list (rule set " + (RuleSet(unit) != null) + ")"); return ""; }
                 var us = RuleSigs.GetOrCreateValue(unit);
                 int frame = UnityEngine.Time.frameCount;
-                if (frame - us.Frame >= 30 || frame < us.Frame) { us.Frame = frame; us.Sig = unchecked(RulesSignature(rules) * 31 + UncoveredIndex()); }
+                if (frame - us.Frame >= 30 || frame < us.Frame) { us.Frame = frame; us.Sig = unchecked(RulesSignature(rules)); }
                 int key = l.Index * 8 + Array.IndexOf(Domains, d);
                 RuleNote n;
-                if (us.Notes.TryGetValue(key, out n) && n.Sig == us.Sig) return n.Text;
-                n = new RuleNote { Sig = us.Sig, Text = BuildRulesNote(unit, rules, l, d) };
-                us.Notes[key] = n;
-                return n.Text;
+                if (!(us.Notes.TryGetValue(key, out n) && n.Sig == us.Sig))
+                {
+                    n = new RuleNote { Sig = us.Sig, Text = BuildRulesNote(unit, rules, l, d) };
+                    us.Notes[key] = n;
+                }
+                return n.Text + LayerNote(unit, d);
             }
             catch (Exception e) { Trace("rule note failed: " + e); return ""; }
+        }
+
+        /// <summary>The mod's layer over the rules, for the air domain: "On Tight: engage hostile aircraft" on / off, from the ship's switch or the option.</summary>
+        static string LayerNote(object unit, int d)
+        {
+            if (d != DAir) return "";
+            int ov = TightOverlay(unit);
+            if (ov < 0) return "";
+            return "\n" + Loc.F(ov == 1 ? "rule.layerOn" : "rule.layerOff", Loc.T("tab.onTight"), Loc.T(TightAirOverrides(unit) ? "rule.layerUnit" : "rule.layerOption"));
         }
 
         static int RulesSignature(IList rules)
@@ -141,7 +152,7 @@ namespace AlternativeWeaponsControl
                 if (rules == null) return "";
                 var us = RuleSigs.GetOrCreateValue(unit);
                 int frame = UnityEngine.Time.frameCount;
-                if (frame - us.Frame >= 30 || frame < us.Frame) { us.Frame = frame; us.Sig = unchecked(RulesSignature(rules) * 31 + UncoveredIndex()); }
+                if (frame - us.Frame >= 30 || frame < us.Frame) { us.Frame = frame; us.Sig = unchecked(RulesSignature(rules)); }
                 RuleNote n;
                 if (us.Notes.TryGetValue(key, out n) && n.Sig == us.Sig) return n.Text;
                 n = new RuleNote { Sig = us.Sig, Text = build(rules) };
@@ -197,10 +208,10 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>"#3 Weapons Free: domains | weapons -> targets [conditions]" in the game's words.</summary>
-        static readonly string[] PolicyKeys = { "WeaponsFree", "WeaponsTight", "Always" };
+        static readonly string[] PolicyKeys = { "Never", "WeaponsFree", "WeaponsTight", "Always" };
 
-        /// <summary>"No rule covers ...: the mod's option decides: Weapons Free" (Fire/UncoveredWeapons).</summary>
-        static string UncoveredLine() { return Loc.F("chip.rulesNone", GameText("AutoEngagePolicy", PolicyKeys[UncoveredIndex()])); }
+        /// <summary>"No rule covers ...: Never" (the game's own).</summary>
+        static string UncoveredLine() { return Loc.F("chip.rulesNone", GameText("AutoEngagePolicy", PolicyKeys[0])); }
 
         static string RuleText(object rule, int number)
         {
@@ -212,8 +223,8 @@ namespace AlternativeWeaponsControl
             var inc = AmmoNames(R.F(rule, "IncludeAmmo")); var exc = AmmoNames(R.F(rule, "ExcludeAmmo"));
             var parts = new List<string>();
             if (wm != 0 || inc.Count == 0) parts.Add(MaskText(wm, _tAeClass, "WeaponClass"));
-            foreach (var a in inc) parts.Add("+" + a);
-            foreach (var a in exc) parts.Add("-" + a);
+            foreach (var a in inc) parts.Add("+" + AmmoShown(a));
+            foreach (var a in exc) parts.Add("-" + AmmoShown(a));
             sb.Append(string.Join(" ", parts.ToArray()));
             sb.Append(" -> ").Append(MaskText(R.F(rule, "TargetMask"), _tAeCat, "Target"));
             var cond = new List<string>();
@@ -224,6 +235,26 @@ namespace AlternativeWeaponsControl
             if (R.B(R.F(rule, "OnlyInWeaponRange"))) cond.Add(GameText("TacticalDoctrine", "AutoEngageCondInWeaponRange"));
             if (cond.Count > 0) sb.Append("  [").Append(string.Join(", ", cond.ToArray())).Append(']');
             return sb.ToString();
+        }
+
+        static readonly Dictionary<string, string> _ammoShown = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The name of an ammunition as the game shows it (its display name; the id when it has none or is unknown), cached per id.</summary>
+        static string AmmoShown(string id)
+        {
+            string n;
+            if (string.IsNullOrEmpty(id)) return id;
+            if (_ammoShown.TryGetValue(id, out n)) return n;
+            n = id;
+            try
+            {
+                if (_miGetShared == null) { var t = GameAssemblyStatic().GetType("SeaPower.AmmunitionParameters"); _miGetShared = t == null ? null : t.GetMethod("GetShared", new[] { typeof(string) }); }
+                var ap = _miGetShared == null ? null : _miGetShared.Invoke(null, new object[] { id });
+                if (ap != null) { var x = AmmoName(ap, id); if (!string.IsNullOrEmpty(x)) n = x; }
+            }
+            catch { }
+            _ammoShown[id] = n;
+            return n;
         }
 
         static List<string> AmmoNames(object set)
@@ -302,8 +333,8 @@ namespace AlternativeWeaponsControl
                 if (_tLangHandler == null || _tLangSingleton == null) return key;
                 var inst = _tLangSingleton.MakeGenericType(_tLangHandler).GetProperty("Instance", BindingFlags.Static | BindingFlags.Public).GetValue(null, null);
                 if (inst == null) return key;
-                if (_miGetText == null) _miGetText = _tLangHandler.GetMethod("getText", new[] { typeof(string), typeof(string) });
-                var s = _miGetText == null ? null : _miGetText.Invoke(inst, new object[] { section, key }) as string;
+                if (_miGetText == null) _miGetText = _tLangHandler.GetMethod("getText", new[] { typeof(string), typeof(string), typeof(bool), typeof(bool) });   // (section, key, logError, verboseError)
+                var s = _miGetText == null ? null : _miGetText.Invoke(inst, new object[] { section, key, false, false }) as string;
                 return string.IsNullOrEmpty(s) ? key : s;
             }
             catch { return key; }
