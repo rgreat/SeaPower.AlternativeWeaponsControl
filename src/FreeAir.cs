@@ -75,7 +75,7 @@ namespace AlternativeWeaponsControl
                     string ex = "";
                     try
                     {
-                        var dest = R.F(ai, "_objectToDestroy"); var lst = R.F(ai, "_objectsToDestroyList") as ICollection;
+                        var dest = R.V(ai, "_objectToDestroy"); var lst = R.F(ai, "_objectsToDestroyList") as ICollection;
                         var st = R.P(R.P(unit, "StateMachine"), "CurrentState");
                         string ds = "-";
                         if (dest != null)

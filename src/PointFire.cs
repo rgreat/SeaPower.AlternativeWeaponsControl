@@ -186,7 +186,7 @@ namespace AlternativeWeaponsControl
                 R.Call(__instance, "AddAttackTask", src, dummy, mousePosition, 1);
                 ordered = true; handled = true;
                 Trace("point fire: " + UName(src) + " " + ammoName + " at " + mousePosition);
-                PfAnnounce(src, mousePosition, R.S(R.F(ap, "_displayedName")));
+                PfAnnounce(src, mousePosition, R.S(R.V(ap, "_displayedName")));
                 // as after a click on a real target: the targeting mode ends (Shift keeps it)
                 if (!PfShift())
                 {

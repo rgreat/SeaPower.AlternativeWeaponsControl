@@ -37,6 +37,36 @@ namespace AlternativeWeaponsControl
             var pu = t == null ? null : t.GetMethod("playUnloadAnimation", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
             if (sn != null) harmony.Patch(sn, postfix: Hm("AnimLoadPostfix")); else Trace("setNextAmmunitionLauncherPositions not found: no load animation fix");
             if (pu != null) harmony.Patch(pu, postfix: Hm("AnimUnloadPostfix")); else Trace("playUnloadAnimation not found: no unload animation fix");
+            var tu = t == null ? null : t.GetMethod("TryTopUpRails", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            if (tu != null) harmony.Patch(tu, prefix: Hm("TopUpPrefix")); else Trace("WeaponSystemLauncher.TryTopUpRails not found (the release game?): the game's own top-up of partly loaded rails stays");
+            var wsT = asm.GetType("SeaPower.WeaponSystem");
+            var sr = wsT == null ? null : wsT.GetMethod("StartReload", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            if (sr != null) harmony.Patch(sr, prefix: Hm("StartReloadTracePrefix"));
+            var cs = wsT == null ? null : wsT.GetMethod("closeSystem", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, new[] { typeof(float) }, null);
+            if (cs != null) harmony.Patch(cs, prefix: Hm("CloseHoldPrefix")); else Trace("WeaponSystem.closeSystem not found: the rails of a ready launcher may go down again by themselves");
+        }
+
+        /// <summary>Debug trace only: who starts the reload count of a player's missile launcher (the game's order flow, its top-up, a launch, the mod): the first frames of the call stack.</summary>
+        static void StartReloadTracePrefix(object __instance)
+        {
+            if (!_debug) return;
+            try
+            {
+                if (!R.Is(__instance, _tLauncher)) return;
+                var bo = R.F(__instance, "_baseObject");
+                if (bo == null || !R.B(R.P(bo, "IsPlayerObject"))) return;
+                var st = new System.Diagnostics.StackTrace(2, false);
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < st.FrameCount && i < 6; i++)
+                {
+                    var mb = st.GetFrame(i).GetMethod();
+                    if (mb == null) continue;
+                    if (sb.Length > 0) sb.Append(" < ");
+                    sb.Append(mb.DeclaringType == null ? "?" : mb.DeclaringType.Name).Append('.').Append(mb.Name);
+                }
+                Trace("order flow: the game starts the reload count of " + SamName(__instance) + " (loaded " + Loaded(__instance) + ", hot " + R.B(R.P(__instance, "IsHot")) + "): " + sb);
+            }
+            catch { }
         }
 
         static float WarmSeconds() { return _inst == null || _inst._samMinutes == null ? 900f : Math.Max(1f, _inst._samMinutes.Value) * 60f; }
@@ -70,7 +100,7 @@ namespace AlternativeWeaponsControl
                 if (has && b.Unload) return Loc.T("st.unloading");
                 double left = PauseLeft(ws);
                 if (left > 0.5) { int sec = (int)Math.Ceiling(left); return Loc.F("st.unloadPause", (sec / 60).ToString("00") + ":" + (sec % 60).ToString("00")); }   // the pause after an unloading
-                if (has && b.Pending) return Loc.T("st.loading");
+                if (has && b.Pending || RailsRising(ws)) return Loc.T("st.loading");
                 if (Idle(ws) && Loaded(ws) == 0 && MagazineCount(ws) > 0) return Loc.T("st.railsEmpty");
             }
             catch { }
@@ -287,6 +317,7 @@ namespace AlternativeWeaponsControl
                     return;
                 }
                 if (b.Until <= 0.0) { b.Until = now + WarmSeconds(); return; }
+                if (now < b.Until) RaiseRails(ws);
                 if (now >= b.Until)
                 {
                     // the limit is over: the missiles go back; with a demand (not the button: it ends here) they are loaded and warmed again
@@ -367,12 +398,13 @@ namespace AlternativeWeaponsControl
             try
             {
                 var tasks = R.F(bo, "_currentEngageTasks") as IList;
-                if (tasks == null || tasks.Count == 0) return false;
                 var mag = Magazine(ws);
                 var list = mag == null ? null : R.F(mag, "_ammunitionList") as IList;
                 if (list == null) return false;
                 var names = new List<string>();
                 foreach (var a in list) { var n = R.S(R.F(R.F(a, "_ap"), "_ammunitionFileName")); if (n != null) names.Add(n); }
+                if (ClickOrderFor(bo, names)) return true;   // the click order of the player goes on: all launchers of that missile are charged, not one
+                if (tasks == null) return false;
                 foreach (var t in tasks)
                 {
                     if (t == null || !names.Contains(R.S(R.F(t, "_ammoId")))) continue;
@@ -458,7 +490,7 @@ namespace AlternativeWeaponsControl
                 var st = R.F(ws, "_state");
                 string sig = (st == null ? "?" : st.ToString()) + " reloading=" + R.B(R.F(ws, "_isReloading")) + " left=" + (R.Fl(R.F(ws, "_remainingReloadTime")) > 0f ? "yes" : "no")
                            + " hot=" + R.B(R.P(ws, "IsHot")) + " weapons=" + Loaded(ws) + "/" + Rails(ws).Count + " onWeapon=" + (R.F(ws, "_ammunitionOnWeapon") != null)
-                           + " engaging=" + IsEngaging(ws) + " shutDown=" + R.B(R.F(ws, "_triggerShutDown"))
+                           + " engaging=" + IsEngaging(ws) + " shutDown=" + R.B(R.F(ws, "_triggerShutDown")) + " rails=" + SysState(ws)
                            + (b == null ? " box=none" : " box(pending=" + b.Pending + " unload=" + b.Unload + " recharge=" + b.Recharge + " btn=" + b.Btn + ")");
                 string[] last;
                 if (!_warmSig.TryGetValue(ws, out last)) { last = new string[1]; _warmSig.Add(ws, last); }
@@ -704,6 +736,96 @@ namespace AlternativeWeaponsControl
             }
             catch (Exception e) { Trace("recharge: " + e.Message); }
         }
+
+        // ------------------------------------------------------------------ no reload by itself
+        // The beta game tops up a launcher with a free rail on its own (WeaponSystemLauncher.TryTopUpRails: from the silent prep of a launcher, and when an engage order has been
+        // blocked for 5 s): StartReload + a load cycle, the rails go down and come up again. The player reloads with the Reload button (our own flow, not this method).
+        static bool TopUpPrefix(object __instance, ref bool __result)
+        {
+            try
+            {
+                if (_inst == null || _inst._noTopUp == null || !_inst._noTopUp.Value || !Enabled) return true;
+                var bo = R.F(__instance, "_baseObject");
+                if (bo == null || !R.B(R.P(bo, "IsPlayerObject"))) return true;
+                __result = false;
+                if (_debug) TraceLimited("topup" + RuntimeHelpers.GetHashCode(__instance), 30f, "no automatic top-up of the rails: " + SamName(__instance));
+                return false;
+            }
+            catch { return true; }
+        }
+
+        // ------------------------------------------------------------------ rails up while ready
+        // A launcher that loads below the deck (ReloadsLowerDeck, an opening animation: the Osa) has its rails DOWN while it loads; the game raises them only for
+        // an engage order (openSystem in the engage flow) and puts them down again once MoveToRestPositionTime has passed since the last launch - for a launcher
+        // that has not fired yet that is at once. A launcher the mod holds ready (hot, loaded, the time limit running) gets its rails raised with the game's own
+        // openSystem and the game's own closing is skipped while the hold lasts; load, unload, an order and the end of the limit are the game's flow as before.
+        // The hold belongs to the option "Keep SAM missiles on the rails while hot".
+        static readonly ConditionalWeakTable<object, Flag> _lowerDeck = new ConditionalWeakTable<object, Flag>();
+
+        /// <summary>The launcher loads below the deck and has an opening animation (what a launcher is does not change: asked once). Mobile land units follow the game's own rules.</summary>
+        static bool LowerDeckRails(object ws)
+        {
+            Flag f;
+            if (_lowerDeck.TryGetValue(ws, out f)) return f.V;
+            bool r = false, known = false;
+            try
+            {
+                if (R.Is(ws, _tLauncher))
+                {
+                    var vwp = R.F(ws, "_vwp");
+                    var bo = R.F(ws, "_baseObject");
+                    if (vwp != null && bo != null)
+                    {
+                        known = true;
+                        var lt = R.F(vwp, "_loadingType");
+                        r = lt != null && lt.ToString() == "ReloadsLowerDeck" && R.F(ws, "_openSystemAnimation") != null && !bo.GetType().Name.Contains("LandUnit");
+                    }
+                }
+                else known = true;
+            }
+            catch { }
+            if (known) _lowerDeck.Add(ws, new Flag { V = r });
+            return r;
+        }
+
+        static string SysState(object ws) { var s = R.F(ws, "_systemState"); return s == null ? "" : s.ToString(); }
+
+        /// <summary>The rails are held up: ready (hot, loaded, idle, the limit running), nothing is loading or unloading and no order is being carried out.</summary>
+        static bool HoldRailsUp(object ws)
+        {
+            try
+            {
+                if (_inst == null || _inst._samKeep == null || !_inst._samKeep.Value || !Enabled) return false;
+                if (!LowerDeckRails(ws)) return false;
+                Box b; if (!_warmBox.TryGetValue(ws, out b) || b.Pending || b.Unload || b.Until <= 0.0) return false;
+                return R.B(R.P(ws, "IsHot")) && !IsEngaging(ws) && Idle(ws) && Loaded(ws) > 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>The game's own closing of the rails (the rest position rule) is skipped while the hold lasts.</summary>
+        static bool CloseHoldPrefix(object __instance)
+        {
+            try
+            {
+                if (!R.Is(__instance, _tLauncher) || !LowerDeckRails(__instance)) return true;
+                if (!HoldRailsUp(__instance)) return true;
+                if (_debug) TraceLimited("hold" + RuntimeHelpers.GetHashCode(__instance), 20f, "sam rails: the game's closing skipped while ready " + SamName(__instance));
+                return false;
+            }
+            catch { return true; }
+        }
+
+        /// <summary>From the launcher's update (about 4 times a second, for the launchers under control only): a held launcher with its rails down raises them.</summary>
+        static void RaiseRails(object ws)
+        {
+            if (!HoldRailsUp(ws) || SysState(ws) != "SystemClosed") return;
+            R.Call(ws, "openSystem");
+            if (_debug) Trace("sam rails: raised (the game's openSystem) " + SamName(ws));
+        }
+
+        /// <summary>The rails of a held launcher are on their way up: for the weapons list this is still the load.</summary>
+        static bool RailsRising(object ws) { return LowerDeckRails(ws) && SysState(ws) == "OpeningSystem" && HoldRailsUp(ws); }
 
         // ------------------------------------------------------------------ load / unload animation
         // The animations (MoveMissileUp / Down) move the missiles between the ammunition's LoadedPosition and UnloadedPosition for the

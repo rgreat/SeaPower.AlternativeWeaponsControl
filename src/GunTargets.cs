@@ -90,7 +90,7 @@ namespace AlternativeWeaponsControl
                 if (R.B(R.Call(m.Target, "isAirTarget"))) max = Mathf.Min(max, AirDirectFire(ap, d.y) * 1.15f);
                 if (max <= 0f || d.magnitude > max) return false;
                 // the game ends a gun's order at once when its side has lost the target (no contact)
-                if (!R.B(R.F(gun, "_ignoreIfUndetected")) && R.Call(m.Target, "GetMapVehicle", R.F(R.F(gun, "_baseObject"), "_taskforce")) == null) return false;
+                if (!R.B(R.F(gun, "_ignoreIfUndetected")) && R.Call(m.Target, "GetMapVehicle", R.V(R.F(gun, "_baseObject"), "_taskforce")) == null) return false;
                 return R.B(R.Call(gun, "targetIsInFiringArc", tr.position));
             }
             catch { return false; }
@@ -221,6 +221,63 @@ namespace AlternativeWeaponsControl
             return sb.ToString();
         }
 
+        static readonly Dictionary<object, string> GunSig = new Dictionary<object, string>(new RefCmp());
+
+        /// <summary>Why the gun does or does not leave its order for a remembered one: the list with, per entry, range / contact / sector. One line per gun, written only when the decision changes.</summary>
+        static void GunDecisionTrace(object g, object unit, List<GunMem> l, object cur, int ci, int bi)
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                var mount = R.F(g, "_mountObject") as GameObject;
+                var bo = R.F(g, "_baseObject");
+                for (int i = 0; i < l.Count; i++)
+                {
+                    var m = l[i];
+                    string why = "ok";
+                    try
+                    {
+                        var tr = R.P(m.Target, "transform") as Transform;
+                        var ap = R.F(R.F(m.Task, "_ammunition"), "_ap");
+                        float max = ((Vector2)R.F(ap, "_launchRangesInUnity")).y;
+                        Vector3 from = mount != null ? mount.transform.position : ((Transform)R.P(bo, "transform")).position;
+                        float dist = (tr.position - from).magnitude;
+                        Vector3 v = tr.position - ((Transform)R.P(bo, "transform")).position;
+                        float rel = Mathf.DeltaAngle(((Transform)R.P(bo, "transform")).eulerAngles.y, Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg);
+                        bool contact = R.B(R.F(g, "_ignoreIfUndetected")) || R.Call(m.Target, "GetMapVehicle", R.V(bo, "_taskforce")) != null;
+                        bool arc = R.B(R.Call(g, "targetIsInFiringArc", tr.position));
+                        why = (GunUsesAmmo(g, m.Ammo) ? "" : "no-ammo ") + (dist > max ? "out-of-range " : "") + (contact ? "" : "no-contact ") + (arc ? "" : "out-of-arc ") +
+                              (GunCanReach(g, m) ? "reach" : "cannot-reach") + " bearing " + (int)rel + " deg";
+                    }
+                    catch { why = "?"; }
+                    sb.Append(" [" + i + "] " + UName(m.Target) + " " + m.Ammo + ": " + why + (i == ci ? " (current)" : "") + (i == bi ? " (best)" : "") + ";");
+                }
+                string sig = (cur == null ? "-" : UName(cur)) + "|" + sb;
+                string old; if (GunSig.TryGetValue(g, out old) && old == sig) return;
+                GunSig[g] = sig;
+                var gl = R.F(R.F(unit, "_obp"), "_gunWeapons") as IList;
+                Trace("remembered targets: gun " + R.S(R.F(g, "_systemName")) + " #" + (gl == null ? -1 : gl.IndexOf(g)) + " of " + UName(unit) + " now on " + (cur == null ? "nothing" : UName(cur)) + "; list:" + sb);
+            }
+            catch (Exception e) { Trace("remembered targets: decision trace: " + e.Message); }
+        }
+
+        /// <summary>The player's orders of the unit (not automatic, not pinned to a launcher) that no weapon has taken yet; null when there are none.</summary>
+        static List<GunMem> WaitingOrders(object unit)
+        {
+            var tasks = R.F(unit, "_currentEngageTasks") as IList; if (tasks == null || tasks.Count == 0) return null;
+            var wss = R.F(R.F(unit, "_obp"), "_weaponSystems") as IList;
+            List<GunMem> l = null;
+            foreach (var t in tasks)
+            {
+                if (t == null || R.B(R.F(t, "_isAutoAttack")) || PinOf(t) != null) continue;
+                var tgt = R.F(t, "_targetObject"); if (Gone(tgt)) continue;
+                bool taken = false;
+                if (wss != null) foreach (var ws in wss) if (ws != null && R.B(R.F(ws, "_executingEngageTask")) && ReferenceEquals(R.F(ws, "_takenEngageTask"), t)) { taken = true; break; }
+                if (!taken) (l ?? (l = new List<GunMem>())).Add(new GunMem { Task = t, Target = tgt, Ammo = R.S(R.F(t, "_ammoId")) });
+            }
+            return l;
+        }
+
         static void GunTargetsStep(float now)
         {
             if (now < _nextGunMem) return;
@@ -235,9 +292,13 @@ namespace AlternativeWeaponsControl
                 l.RemoveAll(m => Gone(m.Target));
                 if (l.Count == 0) { (dead ?? (dead = new List<object>())).Add(unit); continue; }
                 var guns = R.F(R.F(unit, "_obp"), "_gunWeapons") as IList; if (guns == null) continue;
+                var waiting = WaitingOrders(unit);
                 foreach (var g in guns)
                 {
                     if (!IsPlainGun(g) || Offline(g)) continue;   // an offline gun: nothing of the mod gives it targets
+                    // a newer order of the player that no weapon has taken yet and that this gun can serve (e.g. it is reloading): the game gives it to the gun
+                    // when it is ready - handing the gun an older target now would only be torn off again (trace 01:34: the 152mm idle for 10 s)
+                    if (waiting != null && waiting.Exists(w => GunUsesAmmo(g, w.Ammo) && GunCanReach(g, w))) continue;
                     bool exec = R.B(R.F(g, "_executingEngageTask"));
                     var taken = exec ? R.F(g, "_takenEngageTask") : null;
                     if (exec && (taken == null || R.B(R.F(taken, "_isAutoAttack")) || PinOf(taken) != null)) continue;   // the AI's or a launcher's own order
@@ -250,11 +311,12 @@ namespace AlternativeWeaponsControl
                         if (ci < 0 && cur != null && ReferenceEquals(m.Target, cur)) ci = i;
                         if (bi < 0 && GunUsesAmmo(g, m.Ammo) && GunCanReach(g, m)) bi = i;
                     }
+                    if (_debug) GunDecisionTrace(g, unit, l, cur, ci, bi);
                     if (bi < 0) continue;                                         // nothing it can hit: it stays as it is
                     if (ci >= 0 && ci <= bi && GunCanReach(g, l[ci])) continue;    // already on the newest one it can hit
                     if (ci < 0 && exec && cur != null) { var cm = new GunMem { Task = taken, Target = cur }; if (GunCanReach(g, cm)) continue; }
                     GunTake(g, l[bi]);
-                    Trace("gun " + R.S(R.F(g, "_systemName")) + " of " + R.S(R.Call(unit, "getUIDAndName")) + " goes on to " + R.S(R.Call(l[bi].Target, "getUIDAndName")));
+                    Trace("remembered targets: gun " + R.S(R.F(g, "_systemName")) + " of " + R.S(R.Call(unit, "getUIDAndName")) + " goes on to " + R.S(R.Call(l[bi].Target, "getUIDAndName")));
                 }
             }
             if (dead != null) foreach (var u in dead) { GunMems.Remove(u); GunSeen.Remove(u); }
@@ -326,17 +388,38 @@ namespace AlternativeWeaponsControl
                     if (have) continue;
                     var rng = (Vector2)R.F(ap, "_launchRangesInUnity");
                     if (dist < rng.x || dist > Convert.ToSingle(_miMaxRange.Invoke(unit, new[] { am, targetObject }))) continue;
+                    // an extra is a player's order like the game's own click order: created now (the constructor stamps the mission time), so the guns of that
+                    // ammunition leave their older order for it; the remembered targets hand the guns that cannot reach this target back to the older one.
+                    // An earlier click's extra of the same ammunition that no gun has taken is dropped first: left waiting, it would tear the guns off this target.
+                    DropWaitingExtras(unit, tasks, id);
                     var task = Activator.CreateInstance(tasks.GetType().GetGenericArguments()[0], id, targetObject, unit, 1, 1000, false, false);
-                    // an extra order waits in the list until a gun is free for it, and the game breaks off the guns of ANOTHER target for a waiting order that is newer
-                    // than theirs (HandleEngageTasks) - with two targets ordered one after the other the waiting extras of the first kept tearing the guns off the second.
-                    // Creation time 0: older than every order, so an extra only takes free guns; the click's own order (the game's) still takes over as before.
-                    R.SetF(task, "_creationTime", 0.0);
+                    ClickExtras.Add(task, null);
                     R.Call(unit, "AddEngageTask", task);
                     added++; names += " " + id;
                 }
                 if (added > 0) Trace("click on " + UName(targetObject) + ": " + added + " more gun ammunition ordered:" + names);
             }
             catch (Exception e) { Trace("click attack: " + e.Message); }
+        }
+
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> ClickExtras = new System.Runtime.CompilerServices.ConditionalWeakTable<object, object>();
+
+        /// <summary>Removes from the unit's list the extra orders of earlier clicks with this ammunition that no weapon has taken (still waiting).</summary>
+        static void DropWaitingExtras(object unit, IList tasks, string ammo)
+        {
+            List<object> drop = null;
+            foreach (var t in tasks)
+            {
+                object dummy;
+                if (t == null || !ClickExtras.TryGetValue(t, out dummy) || R.S(R.F(t, "_ammoId")) != ammo) continue;
+                bool taken = false;
+                var wss = R.F(R.F(unit, "_obp"), "_weaponSystems") as IList;
+                if (wss != null) foreach (var ws in wss) if (ws != null && ReferenceEquals(R.F(ws, "_takenEngageTask"), t)) { taken = true; break; }
+                if (!taken) (drop ?? (drop = new List<object>())).Add(t);
+            }
+            if (drop == null) return;
+            foreach (var t in drop) tasks.Remove(t);
+            Trace("click: " + drop.Count + " waiting extra order(s) of " + ammo + " of " + UName(unit) + " replaced by the new click");
         }
 
         /// <summary>The player's orders (not the AI's) are the highest priority: priority 0 and first in the list, whatever way they were made (the Weapons tab's Fire,

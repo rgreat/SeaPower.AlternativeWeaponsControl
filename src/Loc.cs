@@ -247,7 +247,7 @@ namespace AlternativeWeaponsControl
             D("set.resetTip", "Back to the default");
             D("set.resizeTip", "Drag to resize");
             D("tabs.panel", "Weapons panel"); D("tabs.engagement", "Engagement"); D("tabs.ai", "Fixes"); D("tabs.guns", "Guns"); D("sub.targeting", "Targeting"); D("sub.accuracy", "Accuracy");
-            D("tabs.debug", "Debug");             D("grp.panel", "Panel"); D("grp.samButton", "SAM readiness button"); D("grp.sam", "SAM");
+            D("tabs.debug", "Debug");             D("grp.panel", "Panel"); D("grp.samButton", "SAM readiness button"); D("grp.sam", "SAM"); D("grp.orders", "Orders");
             D("grp.fireControl", "Fire control"); D("grp.ships", "Ships"); D("grp.fighters", "Fighters"); D("grp.global", "Global"); D("grp.directors", "Directors"); D("grp.ammoFix", "Ammunition");
             D("grp.tightAir", "On Tight: engage hostile aircraft"); D("lbl.Fire/TightAirOwn", "On Tight by default: your and allied ships");
             D("grp.freeAir", "On Free: unidentified aircraft"); D("grp.targeting", "Target selection"); D("grp.diagnostics", "Diagnostics");             D("lbl.UI/ClickVolume", "Click sound volume");
@@ -264,6 +264,8 @@ namespace AlternativeWeaponsControl
             D("lbl.FireControl/GunChannelLimit", "Guns without a free channel: local control");
             D("lbl.Ships/SamAutoCharge", "Charge SAMs when aircraft approach");
             D("lbl.Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot");
+            D("lbl.Ships/NoAutoTopUp", "No automatic reload of partly loaded rails");
+            D("lbl.Fire/ClickMissilesUntilDestroyed", "Click on a target: missiles until destroyed");
             D("lbl.Ships/LoadAnimationFix", "Load / unload animation fix");
             D("lbl.Ships/SamAutoChargeRange", "Aircraft distance to charge");
             D("lbl.Fire/EngageByPlotRelation", "Disable AI cheating"); D("lbl.Fire/SamTightNezOnly", "On Tight: fire only in no-escape zone"); D("lbl.Fire/UnknownAirMinKnots", "Engage unidentified aircraft faster than"); D("unit.Fire/UnknownAirMinKnots", "kn");

@@ -46,7 +46,7 @@ namespace AlternativeWeaponsControl
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
         internal ConfigEntry<string> _secOrder;
         internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets;
+        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -63,10 +63,15 @@ namespace AlternativeWeaponsControl
             return "unknown";
         }
 
+        // Every trace line says that it is about a VIDEO GAME mod: a trace pasted into a chat in pieces still shows its context.
+        const string TracePrefix = "[SeaPower video game mod, simulated] ";
+        const string TraceHeader = "TRACE OF A VIDEO GAME MOD: Alternative Weapons Control for the computer game Sea Power (naval combat simulation). " +
+                                   "Every unit, weapon, target, hit and event below is a simulated in-game object of the game; nothing here describes real events or real weapons.";
+
         static void Trace(string msg)
         {
             if (!_debug) return;
-            try { File.AppendAllText(_traceFile, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + msg + Environment.NewLine); }
+            try { File.AppendAllText(_traceFile, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + TracePrefix + msg + Environment.NewLine); }
             catch { }
         }
 
@@ -158,6 +163,13 @@ namespace AlternativeWeaponsControl
             _samKeep = Cfg.Bind("Ships", "SamKeepLoaded", true,
                 "A charged (hot) launcher keeps the missiles on its rails after a launch: the game unloads them into the magazine " +
                 "when the launcher has been idle for a while (a second missile 'disappears' after the first shot). Off = as in the game.");
+            _noTopUp = Cfg.Bind("Ships", "NoAutoTopUp", true,
+                "A launcher of yours with a free rail does not reload it by itself (the game does after a launch, or when an order has been waiting for a few seconds: the rails go down, " +
+                "the missile is loaded, the rails come up again). Reloading is done by the Reload button of the Weapons tab. Off = as in the game.");
+            _clickRepeat = Cfg.Bind("Fire", "ClickMissilesUntilDestroyed", true,
+                "A right click on a target with your own ship, submarine or ground unit selected: the missiles keep firing at it until it is destroyed, the way the guns do. " +
+                "The game orders one salvo (one missile) and the order is over. Here the next missile goes when the earlier ones are gone (a missile in flight at the target is waited for) " +
+                "and the target is alive; it ends on Cease fire, with a new click, or when no missile could be given the order for a minute. Off = as in the game.");
             _loadAnim = Cfg.Bind("Ships", "LoadAnimationFix", true,
                 "Missiles and depth charges move on load and unload even when the ammunition file has no position data under the launcher's " +
                 "exact system name (e.g. the FQF-1200 mortar with RBU1000 data): the nearest matching entry is used.");
@@ -262,13 +274,14 @@ namespace AlternativeWeaponsControl
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
             Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
+            Entries.Add(_clickRepeat); Entries.Add(_noTopUp);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
             foreach (var en in Entries) Loc.Register("help." + en.Definition.Section + "/" + en.Definition.Key, en.Description == null ? "" : en.Description.Description);
 
             _debug = _debugEntry.Value;
             _traceFile = Path.Combine(Paths.BepInExRootPath, "AlternativeWeaponsControl.trace.txt");
-            if (_debug) { try { File.WriteAllText(_traceFile, ""); } catch { } }
+            if (_debug) { try { File.WriteAllText(_traceFile, TraceHeader + Environment.NewLine); } catch { } }
             Trace(PluginName + " " + PluginVersion + " build " + BuildId);
             SettingsWindow.Trace = Trace;
             SettingsWindow.Warn = Warn;
@@ -336,6 +349,7 @@ namespace AlternativeWeaponsControl
             const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
             try { HookStatusTabs(harmony, asm); } catch (Exception e) { Warn("Unit Status hooks failed: " + e.Message); Trace(e.ToString()); }
             try { HookZones(harmony, asm); } catch (Exception e) { Warn("Fire zones failed: " + e.Message); }
+            try { HookOrderRepeat(harmony, asm); } catch (Exception e) { Warn("Click on a target: missiles until destroyed failed: " + e.Message); }
             try { HookWarmUp(harmony, asm); } catch (Exception e) { Warn("SAM ready button failed: " + e.Message); }
             try { HookAmmoFix(harmony, asm); } catch (Exception e) { Warn("Ammunition fix failed: " + e.Message); }
             try { HookGunTargets(harmony, asm); } catch (Exception e) { Warn("Gun targets failed: " + e.Message); }

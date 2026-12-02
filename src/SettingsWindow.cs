@@ -112,7 +112,9 @@ namespace AlternativeWeaponsControl
             Add(T2, "grp.sam", "Ships/SamAutoCharge", "Charge SAMs when aircraft approach", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T2, "grp.sam", "Ships/SamAutoChargeRange", "Aircraft distance to charge", "nm", Kind.Number, 5f, 5f, 200f, null, "Ships/SamAutoCharge");
             Add(T2, "grp.sam", "Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot", "", Kind.Bool, 0, 0, 0, "game: off");
-                        Add(T3, "grp.gunTargets", "Guns/RememberTargets", "Remember earlier targets", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(T2, "grp.sam", "Ships/NoAutoTopUp", "No automatic reload of partly loaded rails", "", Kind.Bool, 0, 0, 0, "game: reloads");
+                        Add(T2, "grp.orders", "Fire/ClickMissilesUntilDestroyed", "Click on a target: missiles until destroyed", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(T3, "grp.gunTargets", "Guns/RememberTargets", "Remember earlier targets", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/ClickEngagesAllGuns", "Click on a target: all guns", "", Kind.Bool, 0, 0, 0, "game: one ammunition");
             Add(T3, "grp.gunTargets", "Guns/PointFire", "Fire at a point of the map", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/EngageOutsideSector", "Engage targets outside the firing sector", "", Kind.Bool, 0, 0, 0, "game: off");
