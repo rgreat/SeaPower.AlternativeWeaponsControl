@@ -121,7 +121,7 @@ namespace AlternativeWeaponsControl
         }
 
         static void AeClassPrefix(object unit, out object __state) { __state = _aeUnit; _aeUnit = unit; }
-        static void AeEvalPrefix(object ___unit, out object __state) { __state = _aeUnit; _aeUnit = ___unit; }   // (UnitContext is a struct: its _unit field is injected, not read from a boxed __instance)
+        static void AeEvalPrefix(object ____unit, out object __state) { __state = _aeUnit; _aeUnit = ____unit; }   // (UnitContext is a struct: its _unit field is injected, not read from a boxed __instance)
         static Exception AeUnitFinalizer(object __state, Exception __exception) { _aeUnit = __state; return __exception; }
 
         static bool AePermitsPrefix(object[] __args, ref bool __result)

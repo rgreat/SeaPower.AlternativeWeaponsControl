@@ -1666,6 +1666,73 @@ namespace AlternativeWeaponsControl
             return 0;
         }
 
+        // ---- the shared weapon status (Rgreat.Hub.StatusHub, StatusHub.cs is the same file in the mods that show it): the categories above
+        // ARE the protocol's numbers (0 ready ... 7 sensors lost); the Damage Model asks them for the game's bottom panel and its tooltips.
+
+        /// <summary>The hub's palette: CatColor of every category, 0xAARRGGBB; the hub's PartlyDamaged (a group with some damaged systems) gets the amber.</summary>
+        internal static uint[] StatusPalette()
+        {
+            var p = new uint[Rgreat.Hub.StatusHub.Count];
+            for (int c = 0; c < p.Length; c++)
+            {
+                var k = c < NCat ? CatColor(c) : WC.Amber;
+                p[c] = ((uint)k.A << 24) | ((uint)k.R << 16) | ((uint)k.G << 8) | k.B;
+            }
+            return p;
+        }
+
+        static float _statusOrientAt;
+        static object _statusOrientUnit;
+
+        /// <summary>The launcher of a weapon system as the tab knows it; null for one the tab does not list.</summary>
+        static Launcher StatusLauncher(object sys)
+        {
+            var unit = R.F(sys, "_baseObject");
+            if (unit == null) return null;
+            foreach (var l in CachedLaunchers(unit, W(unit))) if (ReferenceEquals(l.Ws, sys)) return l;
+            return null;
+        }
+
+        /// <summary>The hub asks the category of a system: a launcher of the tab - Cat (its queues, warm-up, magazines, directors); anything else
+        /// (a sensor, chaff, a hardpoint) - the game's own state, so this mod alone covers every line. The player's waiting orders are refreshed
+        /// for the unit at most every 0.3 s here too: the tab does it only while it is shown.</summary>
+        internal static int StatusCategory(object sys)
+        {
+            if (!Enabled || sys == null) return -1;
+            var l = StatusLauncher(sys);
+            int c;
+            if (l == null) c = Rgreat.Hub.StatusHub.GameCategory(sys);
+            else
+            {
+                var unit = R.F(sys, "_baseObject");
+                float now = UnityEngine.Time.unscaledTime;
+                if (!ReferenceEquals(unit, _statusOrientUnit) || now >= _statusOrientAt)
+                {
+                    _statusOrientUnit = unit; _statusOrientAt = now + 0.3f;
+                    OrientPrepare(unit);
+                }
+                c = Cat(sys, l);
+            }
+            _stSys = sys; _stFrame = UnityEngine.Time.frameCount; _stCat = c; _stL = l;
+            return c;
+        }
+
+        // the last answer to the hub: its text right after (StatusHub.Line asks the category, then the text) needs no second lookup and Cat
+        static object _stSys; static int _stFrame = -1, _stCat; static Launcher _stL;
+
+        /// <summary>The tab's own text of the state (queued, waiting for a channel, warming up, empty) with the target as in the tab's tooltip
+        /// ("state → target"); null for a system the tab does not list (the game's text stays).</summary>
+        internal static string StatusText(object sys)
+        {
+            if (!Enabled || sys == null) return null;
+            bool same = ReferenceEquals(sys, _stSys) && _stFrame == UnityEngine.Time.frameCount;
+            var l = same ? _stL : StatusLauncher(sys);
+            if (l == null) return null;
+            string st, tgt;
+            StatusParts(sys, same ? _stCat : StatusCategory(sys), out st, out tgt, l);
+            return string.IsNullOrEmpty(tgt) ? st : st + " → " + tgt;
+        }
+
         const int NCat = 8;
         static readonly string[] CatKeys = { "ready", "engaging", "reload", "damaged", "off", "waiting", "sensorsOff", "sensorBad" };
         static string CatName(int c) { return Loc.T("cat." + CatKeys[c]); }

@@ -46,7 +46,7 @@ namespace AlternativeWeaponsControl
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
         internal ConfigEntry<string> _secOrder;
         internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets;
+        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -210,6 +210,9 @@ namespace AlternativeWeaponsControl
                 "A SAM group's title on the Weapons tab also lists the other target types of the SAM ammunition: SAM/ANTI-SHIP (a SAM that can also hit ships). The other target types of non-SAM missiles (ANTI-SHIP/ASW: a missile that hits ships and submarines) are always listed.");
             _bottomFire = Cfg.Bind("UI", "BottomPanelFire", true,
                 "A click on a weapon of the panel at the bottom of the screen works like the Fire button of the Weapons tab: the weapons' firing arcs and range are shown in red on the map and in 3D and the game's red range circle is hidden. Needs 'Fire shows weapon arcs and range'.");
+            _statusColors = Cfg.Bind("UI", "BottomPanelStatusColors", true,
+                "Colours the weapons of the panel at the bottom of the screen by the state of their systems: all working - the game's colour, some of that type inoperable - amber, all of them inoperable - red, none inoperable but some switched off by the mission or empty - grey. The weapon's tooltip shows the lines of its systems with the states of the Weapons tab in its words and colours: ready - green, engaging - blue, reloading or waiting (an order in the queue, the warm-up of a SAM launcher) - amber, damaged or sensors lost - red, switched off, empty or sensors off - grey; the target after an arrow. One setting with Alternative Damage Model (the same panel).");
+            Rgreat.Hub.StatusPanel.JoinSetting(_statusColors.Value, v => { _statusColors.Value = v; });   // one setting with Alternative Damage Model
             _gunAimBeyond = Cfg.Bind("Guns", "AimBeyondMaxRange", true,
                 "The player's guns, CIWS and machine guns turn and elevate towards a target beyond their maximum range (up to 1.5 x the range, at least 5 nm) " +
                 "or outside their firing sector (as far as the sector allows) without firing. Off = as in the game: the turret stays still until the target is in range and in the sector.");
@@ -273,7 +276,7 @@ namespace AlternativeWeaponsControl
                 "Verbose logging and BepInEx/AlternativeWeaponsControl.trace.txt.");
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
-            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
+            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
             Entries.Add(_clickRepeat); Entries.Add(_noTopUp);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
@@ -285,7 +288,7 @@ namespace AlternativeWeaponsControl
             Trace(PluginName + " " + PluginVersion + " build " + BuildId);
             SettingsWindow.Trace = Trace;
             SettingsWindow.Warn = Warn;
-            Cfg.SettingChanged += (s, e) => { _debug = _debugEntry.Value; _fcEpoch++; ApplyLocalGain(); };
+            Cfg.SettingChanged += (s, e) => { _debug = _debugEntry.Value; _fcEpoch++; ApplyLocalGain(); Rgreat.Hub.StatusPanel.SetSetting(_statusColors.Value); };
 
             RefreshEnabled();
             TryPatch();
@@ -303,6 +306,7 @@ namespace AlternativeWeaponsControl
             try { PointFireStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("point fire step: " + e.Message); }
             try { GunTargetsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("gun targets: " + e.Message); }
             try { GunTipStep(UnityEngine.Time.unscaledTime); } catch { }
+            try { Rgreat.Hub.StatusPanel.Tick(UnityEngine.Time.unscaledTime, Enabled); } catch (Exception e) { Trace("status panel: " + e.Message); }   // also when off: gives the colours back
             if (!Enabled) return;
             try { StatusViewsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("status views: " + e); }
         }
@@ -387,6 +391,14 @@ namespace AlternativeWeaponsControl
                 Rgreat.Hub.SettingsHub.Install(harmony, asm, Trace, () => Loc.Language);
             }
             catch (Exception e) { Warn("Settings menu entry failed: " + e.Message); }
+            try
+            {
+                // the shared weapon status (Rgreat.Hub, StatusHub.cs): this mod knows more than the game shows (queues, warm-up, magazines)
+                Rgreat.Hub.StatusHub.Register("alternative-weapons-control", 20, () => Enabled, StatusCategory, StatusText, true);   // full: its colours and texts in every category
+                Rgreat.Hub.StatusHub.SetPalette(20, StatusPalette());
+                Rgreat.Hub.StatusPanel.Install(asm, "alternative-weapons-control", 20, () => Enabled, Trace);   // the bottom panel and its tooltips (StatusPanel.cs)
+            }
+            catch (Exception e) { Warn("Weapon status hub failed: " + e.Message); }
         }
 
         // ------------------------------------------------------------ the Weapons tab in Unit Status

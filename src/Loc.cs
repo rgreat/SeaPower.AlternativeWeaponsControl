@@ -259,6 +259,7 @@ namespace AlternativeWeaponsControl
             D("lbl.UI/WeaponsTabAircraft", "Weapons tab for aircraft and helicopters");
             D("lbl.UI/FireShowsZones", "Fire shows weapon arcs and range");
             D("lbl.UI/BottomPanelFire", "Bottom panel weapons act as Fire");
+            D("lbl.UI/BottomPanelStatusColors", "Weapon status colours on the bottom panel");
             D("lbl.UI/SectionTargetTypes", "SAM group title lists other target types");
             D("lbl.FireControl/GunOneDirector", "Guns take one director");
             D("lbl.FireControl/GunChannelLimit", "Guns without a free channel: local control");

@@ -99,6 +99,7 @@ namespace AlternativeWeaponsControl
             Add(T1, "grp.panel", "UI/WeaponsTabAircraft", "Weapons tab for aircraft and helicopters", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/FireShowsZones", "Fire shows weapon arcs and range", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/BottomPanelFire", "Bottom panel weapons act as Fire", "", Kind.Bool, 0, 0, 0, "game: off", "UI/FireShowsZones");
+            Add(T1, "grp.panel", "UI/BottomPanelStatusColors", "Weapon status colours on the bottom panel", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/SectionTargetTypes", "SAM group title lists other target types", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T1, "grp.panel", "UI/ClickVolume", "Click sound volume", "0..1 · 0 = no sound", Kind.Number, 0.1f, 0f, 1f);
             Add(T1, "grp.samButton", "UI/SamReadyButton", "SAM readiness button", "", Kind.Bool, 0, 0, 0);
