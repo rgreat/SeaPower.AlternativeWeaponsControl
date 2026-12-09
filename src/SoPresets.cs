@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -7,42 +8,127 @@ using System.Text;
 namespace AlternativeWeaponsControl
 {
     /// <summary>
-    /// The presets of the Standing Orders table kept in files next to the mod's settings (UserDir): AlternativeWeaponsControl.preset.Passive.txt / .Defensive.txt / .Aggressive.txt.
-    /// "Save preset" (right click on a preset button) writes the current rule settings of the shown scope; a click on the button then puts them back. A preset with no file is the built-in one.
+    /// The presets of the Standing Orders table: a drop-down with any number of presets. The default preset (name null) is always there: built-in values
+    /// (SoDefaultPreset), or the player's save of it in AlternativeWeaponsControl.preset-default.txt; it cannot be renamed or deleted. The player's own presets are the files
+    /// AlternativeWeaponsControl.preset.&lt;Name&gt;.txt next to the mod's settings (UserDir): added ("Save as a new preset"), saved over, renamed and deleted from the menu.
     /// File: a section [Domain] per shooter domain, a line per rule key: "class:Name" (the rule of a weapon class) or "ammo:id" (an exception of one ammunition) = ten levels, one per target
-    /// category (-1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always). A domain that has no section uses the built-in preset.
+    /// category (-1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always). A domain without a section: the default preset generates one rule per group, a player's preset leaves it as it is.
     /// </summary>
     public partial class AwcPlugin
     {
         /// <summary>The version of the file format: written as "Version = N"; a file with no such line is version 1 (the first format). A newer version than this one is not read (the built-in preset is used) instead of being misread.</summary>
         const int SoPresetVersion = 1;
+        const string SoPresetPrefix = "AlternativeWeaponsControl.preset.", SoPresetDefaultFile = "AlternativeWeaponsControl.preset-default.txt";
 
-        static readonly string[] SoPresetNames = { "Passive", "Defensive", "Aggressive" };
+        /// <summary>The built-in values of the default preset (his Defensive of 2026-12-08); the domains it has no section for get one rule per group (SoPreset).</summary>
+        const string SoDefaultPreset = @"Version = 1
+Uncovered = 1
+TightAir = 1
+FreeAir = 0
+FreeAirKnots = 500
+FreeAirNm = 20
 
-        public static string SoPresetPath(int preset)
+[Aircraft]
+class:Guns = -1,-1,-1,-1,2,2,-1,-1,-1,-1
+class:DepthWeapons = 1,1,1,1,0,1,-1,-1,-1,-1
+class:ARM = 1,1,1,1,0,1,-1,-1,-1,-1
+class:SAM = 1,1,1,1,0,1,-1,-1,-1,-1
+class:CIWS = -1,-1,-1,-1,2,2,-1,-1,-1,-1
+class:ASWMissiles = 1,1,1,1,0,1,-1,-1,-1,-1
+class:LightTorpedoes = 1,1,1,1,0,1,0,0,-1,-1
+class:AAM = -1,-1,-1,-1,0,0,-1,-1,-1,-1
+class:Rockets = 1,1,1,1,0,1,-1,-1,-1,-1
+class:HeavyTorpedoes = 1,1,1,1,0,1,-1,-1,-1,-1
+class:ASM = 1,1,1,1,0,1,-1,-1,-1,-1
+class:Bombs = 1,1,1,1,0,1,-1,-1,-1,-1
+";
+
+        /// <summary>The file of a preset; null = the default one.</summary>
+        public static string SoPresetPath(string name)
         {
-            return Path.Combine(UserDir ?? "", "AlternativeWeaponsControl.preset." + SoPresetNames[preset] + ".txt");
+            return Path.Combine(UserDir ?? "", name == null ? SoPresetDefaultFile : SoPresetPrefix + name + ".txt");
         }
 
-        public static bool SoPresetExists(int preset)
+        /// <summary>The player's saved version of the preset exists (for the default: it is not the built-in values).</summary>
+        public static bool SoPresetExists(string name)
         {
-            try { return File.Exists(SoPresetPath(preset)); } catch { return false; }
+            try { return File.Exists(SoPresetPath(name)); } catch { return false; }
         }
 
-        /// <summary>domain index -> (rule key -> levels per category); null when there is no file.</summary>
-        static Dictionary<int, Dictionary<string, int[]>> SoPresetLoad(int preset) { int u; return SoPresetLoad(preset, out u); }
+        /// <summary>The names of the player's presets (the files), sorted; the default one is not in the list.</summary>
+        internal static List<string> SoPresetNames()
+        {
+            var res = new List<string>();
+            try
+            {
+                if (string.IsNullOrEmpty(UserDir) || !Directory.Exists(UserDir)) return res;
+                foreach (var f in Directory.GetFiles(UserDir, SoPresetPrefix + "*.txt"))
+                {
+                    string n = Path.GetFileName(f);
+                    if (!n.StartsWith(SoPresetPrefix, StringComparison.OrdinalIgnoreCase) || !n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) continue;
+                    n = n.Substring(SoPresetPrefix.Length, n.Length - SoPresetPrefix.Length - 4);
+                    if (n.Length > 0) res.Add(n);
+                }
+            }
+            catch (Exception e) { Trace("so presets list: " + e.Message); }
+            res.Sort(StringComparer.CurrentCultureIgnoreCase);
+            return res;
+        }
 
-        /// <summary>uncovered: the option "weapons that no rule covers" saved in the file (0..3), -1 when the file has none.</summary>
-        static Dictionary<int, Dictionary<string, int[]>> SoPresetLoad(int preset, out int uncovered)
+        /// <summary>A name the player typed for a preset: trimmed; null when it is empty, has characters a file name cannot have, or is taken (except by 'self').</summary>
+        internal static string SoPresetNameOk(string name, string self)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0 || name.Length > 60 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.IndexOfAny(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }) >= 0) return null;
+            if (name.EndsWith(".")) return null;
+            if (string.Equals(name, Loc.T("so.presetDefault"), StringComparison.CurrentCultureIgnoreCase)) return null;
+            foreach (var n in SoPresetNames()) if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase) && !string.Equals(n, self, StringComparison.OrdinalIgnoreCase)) return null;
+            return name;
+        }
+
+        internal static bool SoPresetRename(string from, string to)
+        {
+            try
+            {
+                string a = SoPresetPath(from), b = SoPresetPath(to);
+                if (string.Equals(a, b, StringComparison.Ordinal)) return true;
+                if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) { string tmp = a + ".tmp"; File.Move(a, tmp); File.Move(tmp, b); }   // only the letter case changes
+                else File.Move(a, b);
+                Trace("so preset renamed: " + from + " -> " + to);
+                return true;
+            }
+            catch (Exception e) { Trace("so preset rename: " + e.Message); return false; }
+        }
+
+        /// <summary>Deletes the player's preset; for the default one: its saved version (back to the built-in values).</summary>
+        internal static bool SoPresetDelete(string name)
+        {
+            try { File.Delete(SoPresetPath(name)); Trace("so preset deleted: " + (name ?? "(default: back to the built-in values)")); return true; }
+            catch (Exception e) { Trace("so preset delete: " + e.Message); return false; }
+        }
+
+        /// <summary>The lines of a preset: its file, or for the default one without a file the built-in values; null when there is none.</summary>
+        static string[] SoPresetLines(string name)
+        {
+            string path = SoPresetPath(name);
+            if (File.Exists(path)) return File.ReadAllLines(path, Encoding.UTF8);
+            return name == null ? SoDefaultPreset.Replace("\r", "").Split('\n') : null;
+        }
+
+        /// <summary>domain index -> (rule key -> levels per category); null when there is no such preset.</summary>
+        static Dictionary<int, Dictionary<string, int[]>> SoPresetLoad(string name) { int u; return SoPresetLoad(name, out u); }
+
+        /// <summary>uncovered: the option "weapons that no rule covers" saved in the preset (0..3), -1 when it has none.</summary>
+        static Dictionary<int, Dictionary<string, int[]>> SoPresetLoad(string name, out int uncovered)
         {
             uncovered = -1;
             try
             {
-                string path = SoPresetPath(preset);
-                if (!File.Exists(path)) return null;
+                var lines = SoPresetLines(name);
+                if (lines == null) return null;
                 var res = new Dictionary<int, Dictionary<string, int[]>>();
                 Dictionary<string, int[]> cur = null; int version = 1;
-                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                foreach (var raw in lines)
                 {
                     string line = raw.Trim();
                     if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
@@ -76,22 +162,22 @@ namespace AlternativeWeaponsControl
                     }
                     else if (key.StartsWith("ammo:", StringComparison.OrdinalIgnoreCase)) cur[key.Substring(5).Trim()] = lv;
                 }
-                if (version > SoPresetVersion) { Trace("so preset: " + path + " is format version " + version + ", this mod reads up to " + SoPresetVersion + ": not used"); uncovered = -1; return null; }
+                if (version > SoPresetVersion) { Trace("so preset: " + SoPresetPath(name) + " is format version " + version + ", this mod reads up to " + SoPresetVersion + ": not used"); uncovered = -1; return null; }
                 return res;
             }
             catch (Exception e) { Trace("so preset load: " + e.Message); return null; }
         }
 
-        /// <summary>Writes the set's own rule settings for the domains in dm as the preset; the domains of an older file that are not in dm are kept.</summary>
-        internal static bool SoPresetSave(object set, int dm, int preset, SoModSet mod = null)
+        /// <summary>Writes the set's own rule settings for the domains in dm as the preset (null = the default one); the domains of an older version that are not in dm are kept.</summary>
+        internal static bool SoPresetSave(object set, int dm, string name, SoModSet mod = null)
         {
             try
             {
-                var all = SoPresetLoad(preset) ?? new Dictionary<int, Dictionary<string, int[]>>();
+                var all = SoPresetLoad(name) ?? new Dictionary<int, Dictionary<string, int[]>>();
                 int nd = Enum.GetValues(_tAeDomain).Length;
                 for (int d = 0; d < nd; d++) if ((dm & (1 << d)) != 0) all[d] = SoReadOwn(set, 1 << d);
                 var sb = new StringBuilder();
-                sb.AppendLine("; Alternative Weapons Control: the \"" + SoPresetNames[preset] + "\" preset of the Standing Orders table (saved with the right click menu of the preset button).");
+                sb.AppendLine("; Alternative Weapons Control (a mod of the video game Sea Power): the preset \"" + (name ?? "Default") + "\" of the Engagement Rules table (saved with the preset menu).");
                 sb.AppendLine("; [Domain] = the shooter domain; class:Name = the rule of a weapon class, ammo:id = an exception of one ammunition.");
                 var cats = new List<string>(); foreach (var n in Enum.GetNames(_tAeCat)) cats.Add(n);
                 sb.AppendLine("; Version = the version of this file format. Uncovered = the option for the weapons that no rule covers: 0 Hold Fire, 1 Auto-fire on Free, 2 Auto-fire on Tight, 3 Auto-fire on Hold.");
@@ -116,16 +202,16 @@ namespace AlternativeWeaponsControl
                     {
                         var lv = all[d][k]; bool any = false; foreach (var v in lv) if (v != SoNone) any = true;
                         if (!any) continue;
-                        string name = k;
-                        if (k.StartsWith("@")) { int bit = int.Parse(k.Substring(1)), idx = 0; while ((1 << idx) < bit) idx++; name = "class:" + Enum.GetName(_tAeClass, idx); }
-                        else name = "ammo:" + k;
+                        string key = k;
+                        if (k.StartsWith("@")) { int bit = int.Parse(k.Substring(1)), idx = 0; while ((1 << idx) < bit) idx++; key = "class:" + Enum.GetName(_tAeClass, idx); }
+                        else key = "ammo:" + k;
                         var vs = new string[10]; for (int i = 0; i < 10; i++) vs[i] = lv[i].ToString(CultureInfo.InvariantCulture);
-                        sb.AppendLine(name + " = " + string.Join(",", vs));
+                        sb.AppendLine(key + " = " + string.Join(",", vs));
                     }
                 }
                 Directory.CreateDirectory(UserDir);
-                File.WriteAllText(SoPresetPath(preset), sb.ToString(), new UTF8Encoding(false));
-                Trace("so preset saved: " + SoPresetPath(preset));
+                File.WriteAllText(SoPresetPath(name), sb.ToString(), new UTF8Encoding(false));
+                Trace("so preset saved: " + SoPresetPath(name));
                 return true;
             }
             catch (Exception e) { Trace("so preset save: " + e.Message); return false; }
@@ -134,17 +220,15 @@ namespace AlternativeWeaponsControl
         /// of the unidentified aircraft it engages (NaN = not set).</summary>
         internal sealed class SoModSet { public int Tight = -1, Free = -1; public float Knots = float.NaN, Nm = float.NaN; }
 
-        /// <summary>The mod's own fire rules of a preset file ("TightAir", "FreeAir", "FreeAirKnots", "FreeAirNm"). Without a file the built-in preset: Passive off / off,
-        /// Defensive on / off, Aggressive on / on; the speed and distance are left as they are.</summary>
-        static SoModSet SoPresetModRules(int preset)
+        /// <summary>The mod's own fire rules of a preset ("TightAir", "FreeAir", "FreeAirKnots", "FreeAirNm"); not set (-1 / NaN) = left as they are.</summary>
+        static SoModSet SoPresetModRules(string name)
         {
-            var m = new SoModSet { Tight = preset == 0 ? 0 : 1, Free = preset == 2 ? 1 : 0 };
+            var m = new SoModSet();
             try
             {
-                string path = SoPresetPath(preset);
-                if (!File.Exists(path)) return m;
-                m = new SoModSet();
-                foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+                var lines = SoPresetLines(name);
+                if (lines == null) return m;
+                foreach (var raw in lines)
                 {
                     string line = raw.Trim(); int eq = line.IndexOf('=');
                     if (line.Length > 0 && line[0] == '[') break;

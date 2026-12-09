@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using HarmonyLib;
 using System.Collections;
@@ -129,6 +130,7 @@ namespace AlternativeWeaponsControl
             if (_aeGuard || _aeUnit == null) return true;
             try
             {
+                if (!_ovSkip && OvOnPermits(_aeUnit, __args)) { __result = true; return false; }   // the player's chip override "on" at this status
                 // (the cheap checks first: this runs on every check of the AI; WeaponStatus: Tight = 0, Free = 1, Hold = 2)
                 if (__args[4] == null || Convert.ToInt32(__args[4]) != 0) return true;
                 int cat = Convert.ToInt32(__args[3]);
@@ -155,17 +157,17 @@ namespace AlternativeWeaponsControl
         {
             if (!TightAirShown(unit)) return;
             var w = W(unit);
-            w.TightAirSet = TightAirState(unit) == 2 ? 0 : 1;
+            w.TightAirSet = TightAirState(unit) == 2 ? 0 : 1; w.DocFrame = -1;
             w.SnapInit = false; SyncDoctrine(unit, w);
-            Trace("on tight: " + R.S(R.Call(unit, "getUIDAndName")) + " switch " + (w.TightAirSet == 1 ? "on" : "off"));
+            Trace("on tight: " + UidName(unit) + " switch " + (w.TightAirSet == 1 ? "on" : "off"));
         }
 
         public static void ResetTightAir(object unit)
         {
             UnitW w;
             if (!UnitsW.TryGetValue(unit, out w) || w.TightAirSet < 0) return;
-            w.TightAirSet = -1; w.SnapInit = false; SyncDoctrine(unit, w);
-            Trace("on tight: " + R.S(R.Call(unit, "getUIDAndName")) + " switch back to the option");
+            w.TightAirSet = -1; w.DocFrame = -1; w.SnapInit = false; SyncDoctrine(unit, w);
+            Trace("on tight: " + UidName(unit) + " switch back to the option");
         }
     }
 }

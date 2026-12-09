@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -80,7 +81,7 @@ namespace AlternativeWeaponsControl
                         string ds = "-";
                         if (dest != null)
                         {
-                            ds = R.S(R.Call(dest, "getUIDAndName"));
+                            ds = UidName(dest);
                             try { ds += R.B(R.Call(ai, "IsCommittedPursuit", dest)) ? " committed" : " not committed"; } catch { }
                             try
                             {
@@ -101,8 +102,8 @@ namespace AlternativeWeaponsControl
                     foreach (DictionaryEntry de in dict)
                     {
                         var o = de.Key; var oc = o as Component;
-                        sg.Append(' ').Append(R.S(R.Call(o, "getUIDAndName"))).Append(" p").Append(de.Value);
-                        sb.Append(' ').Append(R.S(R.Call(o, "getUIDAndName"))).Append(" p").Append(de.Value);
+                        sg.Append(' ').Append(UidName(o)).Append(" p").Append(de.Value);
+                        sb.Append(' ').Append(UidName(o)).Append(" p").Append(de.Value);
                         if (oc != null) sb.Append(' ').Append(((oc.transform.position - up).magnitude * 0.036285132f).ToString("0")).Append("nm");
                         sb.Append(';');
                     }
@@ -111,7 +112,7 @@ namespace AlternativeWeaponsControl
                 if (!_tgtSig.TryGetValue(ai, out last)) { last = new string[1]; _tgtSig.Add(ai, last); }
                 if (last[0] == sig) return;
                 last[0] = sig;
-                Trace("ai targets " + R.S(R.Call(unit, "getUIDAndName")) + ": " + sb);
+                Trace("ai targets " + UidName(unit) + ": " + sb);
             }
             catch { }
         }
@@ -179,7 +180,7 @@ namespace AlternativeWeaponsControl
                 var nd = (IDictionary)Activator.CreateInstance(dict.GetType());
                 foreach (var de in sorted) nd[de.Key] = de.Value;
                 R.SetF(__instance, "_possibleTargetsWithPriorities", nd);
-                a.Verbose("plot hostile: " + add.Count + " contact(s) marked hostile added to the targets of " + R.S(R.Call(unit, "getUIDAndName")));
+                a.Verbose("plot hostile: " + add.Count + " contact(s) marked hostile added to the targets of " + UidName(unit));
             }
             catch (Exception e) { Trace("plot hostile: " + e.Message); }
         }
@@ -216,7 +217,7 @@ namespace AlternativeWeaponsControl
                 }
                 if (add == null) return;
                 foreach (var o in add) dict[o] = R.I(R.Call(unit, "GetEngagePriority", o));
-                a.Verbose("free air: " + add.Count + " unidentified fast aircraft added to the targets of " + R.S(R.Call(unit, "getUIDAndName")));
+                a.Verbose("free air: " + add.Count + " unidentified fast aircraft added to the targets of " + UidName(unit));
             }
             catch (Exception e) { Trace("free air: " + e.Message); }
         }

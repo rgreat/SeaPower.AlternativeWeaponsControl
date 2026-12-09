@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -482,7 +483,7 @@ namespace AlternativeWeaponsControl
             if (!(bool)_miSolveSurface.Invoke(null, args)) return;   // the target itself cannot be hit: nothing to redraw
             R.SetF(g, "_deviationCalculated", false);
             TraceLimited("unstick" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(g), 5f,
-                "aim error redrawn: gun " + R.S(R.F(g, "_systemName")) + " of " + R.S(R.Call(bo, "getUIDAndName")) + " for " + R.S(R.Call(tgt, "getUIDAndName")) + " (the old error left the fire table)");
+                "aim error redrawn: gun " + SysName(g) + " of " + UidName(bo) + " for " + UidName(tgt) + " (the old error left the fire table)");
         }
     }
 }

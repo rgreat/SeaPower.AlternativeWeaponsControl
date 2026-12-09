@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ namespace AlternativeWeaponsControl
             if (cf != null) harmony.Patch(cf, postfix: Hm("GunMemCeasePostfix")); else Trace("ObjectBase.CeaseFire not found: the remembered targets are not cleared by Cease fire");
         }
 
-        static void GunMemCeasePostfix(object __instance) { if (__instance != null) { Trace("CeaseFire of " + R.S(R.Call(__instance, "getUIDAndName"))); GunMems.Remove(__instance); GunSeen.Remove(__instance); ClickedAir.Remove(__instance); } }
+        static void GunMemCeasePostfix(object __instance) { if (__instance != null) { Trace("CeaseFire of " + UidName(__instance)); GunMems.Remove(__instance); GunSeen.Remove(__instance); ClickedAir.Remove(__instance); } }
 
         /// <summary>Cease fire of the tab for these ammunition: forget the unit's remembered targets of it.</summary>
         internal static void ForgetTargets(object unit, ICollection<string> ammo)
@@ -71,7 +72,7 @@ namespace AlternativeWeaponsControl
                 l.RemoveAll(m => ReferenceEquals(m.Target, tgt) && m.Ammo == ammo);
                 l.Insert(0, new GunMem { Task = task, Target = tgt, Ammo = ammo });
                 if (l.Count > 8) l.RemoveAt(l.Count - 1);
-                Trace("remembered targets of " + R.S(R.Call(unit, "getUIDAndName")) + ": " + l.Count);
+                Trace("remembered targets of " + UidName(unit) + ": " + l.Count);
             }
         }
 
@@ -106,6 +107,35 @@ namespace AlternativeWeaponsControl
             catch { return false; }
         }
 
+        /// <summary>Trace only (debug): a plain gun mount that the rules allow against the unit's current surface target and that holds no task, or has not fired for 20 s: why.
+        /// Once per 15 s per mount. For the automatic fire at Weapons Tight with single chips (GunWaitTrace covers the player's orders only).</summary>
+        static void GunIdleTrace(object unit, UnitW w, int s, System.Collections.IList tasks, List<Launcher> ls)
+        {
+            if (!_debug) return;
+            try
+            {
+                object cur = null; int d = 0;
+                if (tasks != null) foreach (var t in tasks) { var tg = t == null ? null : R.F(t, "_targetObject"); if (tg == null) continue; d = TargetDomain(tg); if (d != 0 && !R.B(R.Call(tg, "isAirTarget"))) { cur = tg; break; } }
+                if (cur == null) foreach (var o in ls) { if (!IsPlainGun(o.Ws) || !R.B(R.F(o.Ws, "_executingEngageTask"))) continue; var tg = R.F(o.Ws, "_targetObject"); if (tg == null || R.B(R.Call(tg, "isAirTarget"))) continue; d = TargetDomain(tg); if (d != 0) { cur = tg; break; } }
+                if (cur == null) return;
+                foreach (var l in ls)
+                {
+                    var g = l.Ws;
+                    if (!IsPlainGun(g) || Offline(g) || (l.Domains & d) == 0 || !EffectiveAt(unit, w, l, d, s)) continue;
+                    bool exec = R.B(R.F(g, "_executingEngageTask"));
+                    double since = MissionTime() - Convert.ToDouble(R.F(g, "_deviationCheckTime"));
+                    if (exec && since < 20) continue;
+                    string tk = ""; try { var taken = R.F(g, "_takenEngageTask"); tk = taken == null ? "none" : (R.B(R.F(taken, "_isAutoAttack")) ? "auto" : "order"); } catch { }
+                    int holders = 0; try { foreach (var o in ls) if (!ReferenceEquals(o, l) && R.B(R.F(o.Ws, "_executingEngageTask")) && ReferenceEquals(R.F(o.Ws, "_targetObject"), cur)) holders++; } catch { }
+                    TraceLimited("gi" + l.Index + "/" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 15f,
+                        "gun idle: " + UidName(unit) + " " + WpnTag(l.Name) + " #" + l.Index + (string.IsNullOrEmpty(l.Loc) ? "" : " (" + l.Loc + ")") + " allowed, exec=" + exec + " task=" + tk +
+                        " last shot " + (since > 3600 ? "never" : (int)since + " s ago") + " other mounts on this tgt=" + holders + " state=" + R.S(R.F(g, "_engageState")) + " reload=" + R.B(R.F(g, "_isReloading")) +
+                        " inArc=" + R.B(R.Call(g, "targetIsInFiringArc", ((Transform)R.P(cur, "transform")).position)) + " sol=" + R.S(R.F(g, "_solution")) + GunWaitDetail(g, unit, cur));
+                }
+            }
+            catch { }
+        }
+
         // trace only: a gun that has held an order for 20 s and is still not shooting - what it waits for
         static void GunWaitTrace(object g, object unit, object cur)
         {
@@ -121,7 +151,7 @@ namespace AlternativeWeaponsControl
                 string st = R.S(R.F(g, "_engageState"));
                 if (st == "Firing" || st == "Shooting") return;
                 TraceLimited("gw" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(g), 20f,
-                    "gun " + R.S(R.F(g, "_systemName")) + " of " + R.S(R.Call(unit, "getUIDAndName")) + " waits " + (int)age + " s (last salvo " + (sinceShot > 3600 ? "never" : (int)sinceShot + " s ago") + ") for " + R.S(R.Call(cur, "getUIDAndName")) +
+                    "gun " + SysName(g) + " of " + UidName(unit) + " waits " + (int)age + " s (last salvo " + (sinceShot > 3600 ? "never" : (int)sinceShot + " s ago") + ") for " + UidName(cur) +
                     ": state=" + st + " reload=" + R.B(R.F(g, "_isReloading")) + " inArc=" + R.B(R.Call(g, "targetIsInFiringArc", ((Transform)R.P(cur, "transform")).position)) +
                     " director=" + (fc == null ? "none(local)" : (Holds(fc, cur) ? "holds" : "busy")) + " ignoreUndet=" + R.B(R.F(g, "_ignoreIfUndetected")) + GunWaitDetail(g, unit, cur));
             }
@@ -256,7 +286,7 @@ namespace AlternativeWeaponsControl
                 string old; if (GunSig.TryGetValue(g, out old) && old == sig) return;
                 GunSig[g] = sig;
                 var gl = R.F(R.F(unit, "_obp"), "_gunWeapons") as IList;
-                Trace("remembered targets: gun " + R.S(R.F(g, "_systemName")) + " #" + (gl == null ? -1 : gl.IndexOf(g)) + " of " + UName(unit) + " now on " + (cur == null ? "nothing" : UName(cur)) + "; list:" + sb);
+                Trace("remembered targets: gun " + SysName(g) + " #" + (gl == null ? -1 : gl.IndexOf(g)) + " of " + UName(unit) + " now on " + (cur == null ? "nothing" : UName(cur)) + "; list:" + sb);
             }
             catch (Exception e) { Trace("remembered targets: decision trace: " + e.Message); }
         }
@@ -316,7 +346,7 @@ namespace AlternativeWeaponsControl
                     if (ci >= 0 && ci <= bi && GunCanReach(g, l[ci])) continue;    // already on the newest one it can hit
                     if (ci < 0 && exec && cur != null) { var cm = new GunMem { Task = taken, Target = cur }; if (GunCanReach(g, cm)) continue; }
                     GunTake(g, l[bi]);
-                    Trace("remembered targets: gun " + R.S(R.F(g, "_systemName")) + " of " + R.S(R.Call(unit, "getUIDAndName")) + " goes on to " + R.S(R.Call(l[bi].Target, "getUIDAndName")));
+                    Trace("remembered targets: gun " + SysName(g) + " of " + UidName(unit) + " goes on to " + UidName(l[bi].Target));
                 }
             }
             if (dead != null) foreach (var u in dead) { GunMems.Remove(u); GunSeen.Remove(u); }
@@ -443,7 +473,7 @@ namespace AlternativeWeaponsControl
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> OrderSeen = new System.Runtime.CompilerServices.ConditionalWeakTable<object, object>();
         static MethodInfo _miUsable;
 
-        static string UName(object o) { try { return R.S(R.Call(o, "getUIDAndName")); } catch { return "?"; } }
+        static string UName(object o) { try { return UidName(o); } catch { return "?"; } }
 
         static void OrderWatch(object unit)
         {
@@ -510,7 +540,7 @@ namespace AlternativeWeaponsControl
                         bool exec = R.B(R.F(ws, "_executingEngageTask"));
                         var taken = exec ? R.F(ws, "_takenEngageTask") : null;
                         var cur = exec ? R.F(ws, "_targetObject") : null;
-                        sb.Append(" [").Append(R.S(R.F(ws, "_systemName"))).Append(": ").Append(exec ? "busy with " + (cur == null ? "position" : UName(cur)) + (taken == null ? " (no task)" : R.B(R.F(taken, "_isAutoAttack")) ? " (auto, " : " (order, ") + (taken == null ? "" : (Convert.ToDouble(R.P(taken, "CreationTime")) >= born ? "newer" : "older") + ")") : "free")
+                        sb.Append(" [").Append(SysName(ws)).Append(": ").Append(exec ? "busy with " + (cur == null ? "position" : UName(cur)) + (taken == null ? " (no task)" : R.B(R.F(taken, "_isAutoAttack")) ? " (auto, " : " (order, ") + (taken == null ? "" : (Convert.ToDouble(R.P(taken, "CreationTime")) >= born ? "newer" : "older") + ")") : "free")
                           .Append(" reload=").Append(R.B(R.F(ws, "_isReloading"))).Append(" empty=").Append(R.B(R.F(ws, "_isEmpty")));
                         try { if (_miUsable != null && tgt != null) sb.Append(" usable=").Append(R.B(_miUsable.Invoke(null, new object[] { ws, r.Ammo, tgt, true, true, true }))); } catch { }
                         try { if (tgt != null) sb.Append(" inArc=").Append(R.B(R.Call(ws, "targetIsInFiringArc", ((Component)tgt).transform.position))); } catch { }

@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Text;
 using System.Collections;
@@ -29,7 +30,7 @@ namespace AlternativeWeaponsControl
     {
         public const string PluginGuid = "com.rgreat.seapower.alternativeweaponscontrol";
         public const string PluginName = "Alternative Weapons Control";
-        public const string PluginVersion = "2.0.1";
+        public const string PluginVersion = "2.1.0";
 
         public static readonly string BuildId = ReadBuildId();
 
@@ -46,7 +47,7 @@ namespace AlternativeWeaponsControl
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
         internal ConfigEntry<string> _secOrder;
         internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _ammoFix, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
+        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _dualRole, _ammoFixAcc, _ammoFixPower, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -64,14 +65,82 @@ namespace AlternativeWeaponsControl
         }
 
         // Every trace line says that it is about a VIDEO GAME mod: a trace pasted into a chat in pieces still shows its context.
-        const string TracePrefix = "[SeaPower video game mod, simulated] ";
+        const string TracePrefix = "[game] ";
         const string TraceHeader = "TRACE OF A VIDEO GAME MOD: Alternative Weapons Control for the computer game Sea Power (naval combat simulation). " +
-                                   "Every unit, weapon, target, hit and event below is a simulated in-game object of the game; nothing here describes real events or real weapons.";
+                                   "Every unit, weapon, target, hit and event below is a simulated in-game object of the game; nothing here describes real events or real weapons. " +
+                                   "Short forms: WF = game mode Weapons Free, WT = game mode Weapons Tight, msl = missile, trp = torpedo, wpn = weapon, tgt = target. Units are written as [id] and weapon types as W<n>; the line \"dict ... = name\" gives the name once, where it first appears.";
+
+        // The trace is pasted into chats: blunt words are replaced by neutral game-UI wording (whole words only, so identifiers such as AttackTask stay as they are).
+        static readonly Dictionary<string, string> _neutral = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "destroy", "remove" }, { "destroyed", "removed" }, { "destroys", "removes" }, { "kill", "remove" }, { "killed", "removed" }, { "dead", "inactive" },
+            { "sink", "go down" }, { "sinks", "goes down" }, { "sunk", "gone" }, { "wreck", "remains" },
+            { "hit", "contact" }, { "hits", "contacts" }, { "damage", "degradation" }, { "damaged", "degraded" },
+            { "enemy", "opposing" }, { "hostile", "opposing" }, { "attack", "engage" }, { "attacks", "engages" }, { "attacking", "engaging" },
+            { "shot", "launch" }, { "shots", "launches" }, { "shell", "round" }, { "shells", "rounds" }, { "warhead", "payload" }, { "warheads", "payloads" },
+            { "missile", "msl" }, { "missiles", "msls" }, { "torpedo", "trp" }, { "torpedoes", "trps" }, { "weapon", "wpn" }, { "weapons", "wpns" }, { "target", "tgt" }, { "targets", "tgts" },
+            { "explosion", "effect" }, { "explode", "end" }, { "combat", "game scenario" }, { "war", "game" }, { "shoot", "fire" }, { "shooter", "launcher" }
+        };
+        static readonly System.Text.RegularExpressions.Regex _neutralRx = new System.Text.RegularExpressions.Regex(@"\b[A-Za-z]+\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+        static readonly System.Text.RegularExpressions.Regex _modesRx = new System.Text.RegularExpressions.Regex(@"\bWeapons (Free|Tight)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+        static string Neutral(string msg)
+        {
+            try
+            {
+                if (msg.StartsWith(PluginName, StringComparison.Ordinal)) return msg;
+                msg = _modesRx.Replace(msg, m => m.Groups[1].Value == "Free" ? "WF" : "WT");
+                return _neutralRx.Replace(msg, m =>
+                {
+                    string r;
+                    if (!_neutral.TryGetValue(m.Value, out r)) return m.Value;
+                    if (m.Value.Length > 1 && char.IsUpper(m.Value[0])) return char.ToUpperInvariant(r[0]) + r.Substring(1);
+                    return r;
+                });
+            }
+            catch { return msg; }
+        }
+
+        // Volume: the same text (after the neutral wording) as the previous line, or as one of the last lines within 5 s of game-independent real time, is not written again;
+        // the next different line of that kind gets "(+N repeats)". The clock is HH:mm:ss.fff and the line prefix is short.
+        static string _lastTrace; static int _lastTraceRepeats; static readonly Dictionary<string, float> _recentTrace = new Dictionary<string, float>();
+        // Classifiers: units are written as [id] and weapon names as W<n>; the full name is printed once, on its first appearance ("dict ..." lines), so a trace reads like a table with a legend.
+        static readonly Dictionary<string, int> _wpnIds = new Dictionary<string, int>();
+        static readonly HashSet<string> _unitSeen = new HashSet<string>();
+        static string WpnTag(string name)
+        {
+            if (!_debug || string.IsNullOrEmpty(name)) return name;
+            int n;
+            if (!_wpnIds.TryGetValue(name, out n)) { n = _wpnIds.Count + 1; _wpnIds[name] = n; Trace("dict W" + n + " = " + name); }
+            return "W" + n;
+        }
+        // the same name as the Weapons tab shows (DisplayName), so one weapon type has one tag in every line; the internal system name only when there is none
+        static string SysName(object ws) { string n = null; try { n = R.S(R.Rv(R.P(ws, "DisplayName"))); } catch { } if (string.IsNullOrEmpty(n)) { try { n = R.S(R.F(ws, "_systemName")); } catch { } } return WpnTag(n); }
+        static string UidName(object o)
+        {
+            string full = null;
+            try { full = R.S(R.Call(o, "getUIDAndName")); } catch { }
+            if (!_debug || string.IsNullOrEmpty(full)) return full;
+            int e = full.IndexOf(']');
+            if (full.Length < 3 || full[0] != '[' || e < 2) return full;
+            string id = full.Substring(0, e + 1);
+            if (_unitSeen.Add(full)) Trace("dict " + id + " = " + full.Substring(e + 1).Trim());
+            return id;
+        }
 
         static void Trace(string msg)
         {
             if (!_debug) return;
-            try { File.AppendAllText(_traceFile, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + TracePrefix + msg + Environment.NewLine); }
+            try
+            {
+                string t = Neutral(msg);
+                float now = UnityEngine.Time.realtimeSinceStartup, at;
+                if (t == _lastTrace || (_recentTrace.TryGetValue(t, out at) && now - at < 5f)) { _lastTraceRepeats++; _recentTrace[t] = now; _lastTrace = t; return; }
+                if (_recentTrace.Count > 500) _recentTrace.Clear();
+                _recentTrace[t] = now; _lastTrace = t;
+                string rep = _lastTraceRepeats > 0 ? "(+" + _lastTraceRepeats + " repeats skipped) " : "";
+                _lastTraceRepeats = 0;
+                File.AppendAllText(_traceFile, DateTime.Now.ToString("HH:mm:ss.fff") + " " + TracePrefix + rep + t + Environment.NewLine);
+            }
             catch { }
         }
 
@@ -170,6 +239,8 @@ namespace AlternativeWeaponsControl
                 "A right click on a target with your own ship, submarine or ground unit selected: the missiles keep firing at it until it is destroyed, the way the guns do. " +
                 "The game orders one salvo (one missile) and the order is over. Here the next missile goes when the earlier ones are gone (a missile in flight at the target is waited for) " +
                 "and the target is alive; it ends on Cease fire, with a new click, or when no missile could be given the order for a minute. Off = as in the game.");
+            _dualRole = Cfg.Bind("Fire", "DualRoleRulesPerTarget", true,
+                "A missile with two roles (e.g. URK-5: anti-ship, and anti-submarine as its second role) belongs to one weapon class in the Standing Orders: the class of its first role. Against targets of its second role no rule can apply, so it never fires at them by itself. Here it also belongs to the class of its second role: against surface ships it follows the anti-ship missile rules, against submarines the ASW missile rules. Off = as in the game.");
             _loadAnim = Cfg.Bind("Ships", "LoadAnimationFix", true,
                 "Missiles and depth charges move on load and unload even when the ammunition file has no position data under the launcher's " +
                 "exact system name (e.g. the FQF-1200 mortar with RBU1000 data): the nearest matching entry is used.");
@@ -268,16 +339,20 @@ namespace AlternativeWeaponsControl
                 "Minimum firing solution with an optical director: the solution (how well the gun has locked on the target's course and speed, shown as Solution % of the gun, 0..1) never falls below this level and starts from it, so the guns hit sooner after they open fire and wait for splashes less. This is a multiplier of the director's own minimum (the sensor ini key FCMinSolution); 1 = as the director is.");
             _minSolRadar = Cfg.Bind("Guns", "RadarDirectorMinSolution", 1f,
                 "Minimum firing solution with a radar director: the solution (how well the gun has locked on the target's course and speed, shown as Solution % of the gun, 0..1) never falls below this level and starts from it, so the guns hit sooner after they open fire and wait for splashes less. This is a multiplier of the director's own minimum (the sensor ini key FCMinSolution); 1 = as the director is.");
-            _ammoFix = Cfg.Bind("Guns", "AmmunitionFix", false,
-                "Accuracy (circular error probable) and warhead power of gun ammunition are taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the table below; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own ammunition values. Applied to ammunition loaded after Apply (a mission start).");
+            // the old single switch (Guns/AmmunitionFix, up to 2.1.0) seeds both new ones: its value is the default while the new keys are not in the file yet
+            bool? oldFix = OldAmmunitionFixSwitch();
+            _ammoFixAcc = Cfg.Bind("Guns", "AmmunitionFixAccuracy", oldFix ?? false,
+                "The accuracy (circular error probable) of gun ammunition is taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the Accuracy column of the table; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own accuracy. The power column and its switch are separate. Applied to ammunition loaded after Apply (a mission start).");
+            _ammoFixPower = Cfg.Bind("Guns", "AmmunitionFixPower", oldFix ?? false,
+                "The warhead power of gun ammunition is taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the Power column of the table; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own power. The accuracy column and its switch are separate. Applied to ammunition loaded after Apply (a mission start).");
             _soMenu = Cfg.Bind("Debug", "StandingOrdersInMainMenu", false,
                 "A Standing Orders button in the main menu, after Alternative Mods: the game's Standing Orders screen for your global Standing Orders, the ones every new mission starts with (saved with the screen's own Save button). Without a mission there are no formations and units: only the global tab.");
             _debugEntry = Cfg.Bind("General", "Debug", false,
                 "Verbose logging and BepInEx/AlternativeWeaponsControl.trace.txt.");
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
-            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFix); Entries.Add(_debugEntry); Entries.Add(_language);
-            Entries.Add(_clickRepeat); Entries.Add(_noTopUp);
+            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFixAcc); Entries.Add(_ammoFixPower); Entries.Add(_debugEntry); Entries.Add(_language);
+            Entries.Add(_clickRepeat); Entries.Add(_noTopUp); Entries.Add(_dualRole);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
             foreach (var en in Entries) Loc.Register("help." + en.Definition.Section + "/" + en.Definition.Key, en.Description == null ? "" : en.Description.Description);
@@ -296,6 +371,21 @@ namespace AlternativeWeaponsControl
                            (ModState.Controlled ? "; follows its tick in the game's Mods menu." : "."));
         }
 
+        Harmony _harmonyKept; Assembly _asmKept; bool _handHooked;
+
+        /// <summary>The hand cursor patch is made when a Unit Status window exists (the game's XAML is loaded and its native types registered). Patching the
+        /// cursor callback at start-up ran MouseOverManager's static constructor before Noesis had registered that type: "Native type is not registered
+        /// for MouseOverManager" in MainGameView.InitializeComponent.</summary>
+        void HandCursorStep()
+        {
+            if (_handHooked || _harmonyKept == null) return;
+            bool any;
+            lock (StatusViews) { any = StatusViews.Exists(w => w.IsAlive); }
+            if (!any) return;
+            _handHooked = true;
+            try { HookHandCursor(_harmonyKept, _asmKept); } catch (Exception e) { Warn("Hand cursor failed: " + e.Message); }
+        }
+
         void Update()
         {
             if (!_patchTried) TryPatch();
@@ -309,6 +399,7 @@ namespace AlternativeWeaponsControl
             try { Rgreat.Hub.StatusPanel.Tick(UnityEngine.Time.unscaledTime, Enabled); } catch (Exception e) { Trace("status panel: " + e.Message); }   // also when off: gives the colours back
             if (!Enabled) return;
             try { StatusViewsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("status views: " + e); }
+            try { HandCursorStep(); } catch (Exception e) { Trace("hand cursor step: " + e.Message); }
         }
 
         // ------------------------------------------------------------ the Mods menu tick
@@ -358,6 +449,7 @@ namespace AlternativeWeaponsControl
             try { HookAmmoFix(harmony, asm); } catch (Exception e) { Warn("Ammunition fix failed: " + e.Message); }
             try { HookGunTargets(harmony, asm); } catch (Exception e) { Warn("Gun targets failed: " + e.Message); }
             try { HookPointFire(harmony, asm); } catch (Exception e) { Warn("Point fire failed: " + e.Message); }
+            _harmonyKept = harmony; _asmKept = asm;   // the hand cursor is hooked later, once the game's UI is up (HandCursorStep)
             try { HookAircraftGuns(harmony, asm); } catch (Exception e) { Warn("Aircraft guns failed: " + e.Message); }
             try { HookClickedAir(harmony, asm); } catch (Exception e) { Warn("Clicked air target failed: " + e.Message); }
             try { HookMaxTurns(harmony, asm); } catch (Exception e) { Warn("Max maneuverability failed: " + e.Message); }
@@ -461,6 +553,7 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { Trace("standing orders screen patch: " + e.Message); }
             PatchMainMenu(harmony, asm);
             PatchTightOverlay(harmony, asm);
+            PatchChipOverrides(harmony, asm);
             Trace("patched UnitStatusViewModel / UnitStatusView");
         }
 
@@ -543,7 +636,7 @@ namespace AlternativeWeaponsControl
                 mt.Wv = v;
                 mt.View = v.Root;
                 R.SetP(tab, "Content", v.Root);
-                Verbose("Weapons tab: " + v.Groups.Count + " launcher group(s) for " + R.S(R.Call(unit, "getUIDAndName")));
+                Verbose("Weapons tab: " + v.Groups.Count + " launcher group(s) for " + UidName(unit));
             }
             catch (Exception e)
             {

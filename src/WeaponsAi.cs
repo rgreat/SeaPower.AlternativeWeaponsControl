@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -78,6 +79,8 @@ namespace AlternativeWeaponsControl
             var gfc = gun == null ? null : gun.GetMethod("GetFireControlSensor", inst, null, Type.EmptyTypes, null);
             var apg = gun == null ? null : gun.GetMethod("activatePreLaunchGuidance", inst | BindingFlags.DeclaredOnly);
             if (apg != null) harmony.Patch(apg, prefix: Hm("GunGuidePrefix"), postfix: Hm("GunGuidePostfix")); else Trace("WeaponSystemGun.activatePreLaunchGuidance not found: GunOneDirector does nothing");
+            var endT = asm.GetType("SeaPower.WeaponSystem") == null ? null : asm.GetType("SeaPower.WeaponSystem").GetMethod("EndEngageTask", inst, null, new[] { typeof(bool) }, null);
+            if (endT != null) harmony.Patch(endT, prefix: Hm("EndTaskPrefix"), postfix: Hm("EndTaskPostfix")); else Trace("WeaponSystem.EndEngageTask(bool) not found: a stopped gun still frees the directors of the other guns");
             if (gfc != null) harmony.Patch(gfc, postfix: Hm("GunFcPostfix")); else Trace("WeaponSystemGun.GetFireControlSensor not found: GunChannelLimit does nothing");
             var nsf = gun == null ? null : gun.GetMethod("NeedsSpottingFire", inst | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
             if (nsf != null) harmony.Patch(nsf, prefix: Hm("SpotPrefix")); else Trace("WeaponSystemGun.NeedsSpottingFire not found: LocalControlKeepsFiring does nothing");
@@ -362,7 +365,7 @@ namespace AlternativeWeaponsControl
                     Pin(t, wss[idx], unit);
                     n++;
                 }
-                if ((object)Active != null && n > 0) Active.Verbose("weapons: " + n + " launcher target(s) loaded for " + R.S(R.Call(unit, "getUIDAndName")));
+                if ((object)Active != null && n > 0) Active.Verbose("weapons: " + n + " launcher target(s) loaded for " + UidName(unit));
             }
             catch (Exception e) { Trace("weapons pins load: " + e.Message); }
         }
@@ -442,7 +445,7 @@ namespace AlternativeWeaponsControl
                     if (ws != null) Pin(nt, ws, f.Unit);
                     PinRecs.RemoveAll(r => ReferenceEquals(r.Task, t));
                     TargetFixes.RemoveAt(i);
-                    Trace("loaded task " + R.I(R.F(nt, "_uid")) + " of " + R.S(R.Call(f.Unit, "getUIDAndName")) + ": target " + f.TargetId + " found");
+                    Trace("loaded task " + R.I(R.F(nt, "_uid")) + " of " + UidName(f.Unit) + ": target " + f.TargetId + " found");
                 }
                 catch (Exception e) { TargetFixes.RemoveAt(i); Trace("weapons target fix: " + e.Message); }
             }
@@ -536,15 +539,18 @@ namespace AlternativeWeaponsControl
             if (_pinnedIn != null) _pinnedIn.Clear();
             if (_before != null) _before.Clear();
             UpdatePins(__instance);
+            PurgeAgainstRules(__instance);
             try
             {
                 UnitW w;
-                if (__instance == null || !UnitsW.TryGetValue(__instance, out w) || w.Off.Count == 0) return;
+                if (__instance == null || !UnitsW.TryGetValue(__instance, out w) || w.OvCount == 0) return;
+                var offNow = OffNow(__instance, w);
+                if (offNow.Count == 0) return;
                 CachedLaunchers(__instance, w);
                 foreach (var kv in w.IndexOf)
                 {
                     int off;
-                    if (!w.Off.TryGetValue(kv.Value, out off)) continue;
+                    if (!offNow.TryGetValue(kv.Value, out off)) continue;
                     var ws = kv.Key;
                     if (!R.B(R.F(ws, "_executingEngageTask"))) continue;
                     var task = R.F(ws, "_takenEngageTask");
@@ -734,6 +740,19 @@ namespace AlternativeWeaponsControl
             _dirWas.Clear();
         }
 
+        /// <summary>The game's order of directors (FireControl.ResolveBestDirector / FireControlProfile.IsBetterDirector): a radar before an optical one, then the faster solution growth.</summary>
+        static int MountIx(object ws) { try { var l = R.F(R.F(R.F(ws, "_baseObject"), "_obp"), "_weaponSystems") as IList; return l == null ? -1 : l.IndexOf(ws); } catch { return -1; } }
+        static bool DirBetter(object a, object b)
+        {
+            if (b == null) return true;
+            try { R.Call(a, "ResolveFireControlProfile"); R.Call(b, "ResolveFireControlProfile"); } catch { }
+            bool ra = R.Is(a, _tRadar), rb = R.Is(b, _tRadar);
+            if (ra != rb) return ra;
+            return R.Fl(R.F(a, "_fcSolutionGainRate")) > R.Fl(R.F(b, "_fcSolutionGainRate"));
+        }
+
+        // GunChannelLimit: a gun aims with a director that tracks its target - the best of those that already do (another gun of the director may hold it),
+        // else the best free one that takes it (before 03.12 the first in the ship's list: the Sverdlov's fore turret went to Top Bow, gain 0.75, with Four Eyes 1.5 free)
         static void GunFcPostfix(object __instance, ref object __result)
         {
             if (__result == null || !GunChannelsOn()) return;
@@ -741,22 +760,72 @@ namespace AlternativeWeaponsControl
             {
                 var tgt = R.F(__instance, "_targetObject");
                 if (tgt == null || !(R.B(R.F(__instance, "_executingEngageTask")) || R.B(R.F(__instance, "_isAutoEngaging")))) return;
-                if (Holds(__result, tgt)) return;
                 var sens = R.F(R.F(__instance, "_vwp"), "_associatedSensors") as IList;
                 if (sens == null) return;
-                foreach (var s in sens) if (Working(s) && Holds(s, tgt)) { __result = s; return; }
-                foreach (var s in sens)
-                    if (Working(s) && R.B(R.Call(s, "TryToAddTarget", tgt)))
+                object held = null;
+                foreach (var s in sens) if (Working(s) && Holds(s, tgt) && DirBetter(s, held)) held = s;
+                if (held != null) { __result = held; return; }
+                var free = new List<object>();
+                foreach (var s in sens) if (Working(s)) free.Add(s);
+                free.Sort((a, b) => ReferenceEquals(a, b) ? 0 : DirBetter(a, b) ? -1 : 1);
+                foreach (var s in free)
+                    if (R.B(R.Call(s, "TryToAddTarget", tgt)))
                     {
                         R.SetF(s, "_isGuiding", true);
                         R.SetF(s, "_restPositionReached", false);
                         R.SetF(s, "_targetObject", tgt);
+                        if (_debug) TraceLimited("dirtake" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(__instance), 10f,
+                            "director: " + UidName(R.F(__instance, "_baseObject")) + " " + SysName(__instance) + " #" + MountIx(__instance) + " takes " + SysName(s) + " for " + UidName(tgt) + " (gain " + R.Fl(R.F(s, "_fcSolutionGainRate")).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ")");
                         __result = s;
                         return;
                     }
                 __result = null;
             }
             catch (Exception e) { Trace("weapons gun FC: " + e.Message); }
+        }
+
+        /// <summary>WeaponSystem.EndEngageTask clears _preLaunchTargetObject on EVERY radar director of the mount - also a director that another gun of the unit
+        /// still aims with at the same target (the Sverdlov's two fore turrets share Top Bow 1 and Four Eyes 1): that gun lost its director and took the next one.
+        /// The prefix notes such directors (player's units), the postfix gives them the target back.</summary>
+        static void EndTaskPrefix(object __instance, out object[] __state)
+        {
+            __state = null;
+            if (!Enabled || __instance == null || !_tGunExact.IsInstanceOfType(__instance)) return;
+            try
+            {
+                var tgt = R.F(__instance, "_targetObject"); if (tgt == null) return;
+                var unit = R.F(__instance, "_baseObject"); if (unit == null || !R.B(R.P(unit, "IsPlayerObject"))) return;
+                var sens = R.F(R.F(__instance, "_vwp"), "_associatedSensors") as IList; if (sens == null || sens.Count == 0) return;
+                var all = R.F(R.F(unit, "_obp"), "_weaponSystems") as IList; if (all == null) return;
+                List<object> keep = null;
+                foreach (var s in sens)
+                {
+                    if (s == null || !R.Is(s, _tRadar) || !ReferenceEquals(R.F(s, "_preLaunchTargetObject"), tgt)) continue;
+                    foreach (var o in all)
+                    {
+                        if (o == null || ReferenceEquals(o, __instance) || !R.B(R.F(o, "_executingEngageTask")) || !ReferenceEquals(R.F(o, "_targetObject"), tgt)) continue;
+                        var os = R.F(R.F(o, "_vwp"), "_associatedSensors") as IList;
+                        if (os != null && os.Contains(s)) { (keep ?? (keep = new List<object>())).Add(s); break; }
+                    }
+                }
+                if (keep == null) return;
+                keep.Insert(0, tgt);
+                __state = keep.ToArray();
+            }
+            catch { }
+        }
+
+        static void EndTaskPostfix(object __instance, object[] __state)
+        {
+            if (__state == null || __state.Length < 2) return;
+            try
+            {
+                for (int i = 1; i < __state.Length; i++)
+                    if (R.F(__state[i], "_preLaunchTargetObject") == null) R.SetF(__state[i], "_preLaunchTargetObject", __state[0]);
+                if (_debug) TraceLimited("dirkeep" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(__instance), 10f,
+                    "director kept: " + UidName(R.F(__instance, "_baseObject")) + " " + SysName(__instance) + " #" + MountIx(__instance) + " stopped, " + (__state.Length - 1) + " director(s) stay on " + UidName(__state[0]) + " for the other guns");
+            }
+            catch { }
         }
 
         /// <summary>The ammunition needs a director for this target and none of the launcher's directors has a channel for it.</summary>
@@ -843,21 +912,23 @@ namespace AlternativeWeaponsControl
             if (targetObject == null) return;
             SamTightNez(obj, ammoId, targetObject, list);
             UnitW w;
-            if (!UnitsW.TryGetValue(obj, out w) || w.Off.Count == 0) return;
+            if (!UnitsW.TryGetValue(obj, out w) || w.OvCount == 0) return;
             try
             {
                 bool auto = _aiDepth > 0 || (ReferenceEquals(_hetUnit, obj) && TasksAuto(obj, ammoId, targetObject));
-                if (!auto) return;
+                if (!auto) { if (_debug) TraceLimited("chipsel-na" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj) + ammoId, 5f, "chip selector: " + UidName(obj) + " " + ammoId + " -> " + UidName(targetObject) + ": not automatic (het=" + ReferenceEquals(_hetUnit, obj) + "), offered " + ListIdx(w, list)); return; }
                 SyncDoctrine(obj, w, false);
-                if (w.Off.Count == 0) return;
+                if (w.OvCount == 0) return;
                 CachedLaunchers(obj, w);
                 int d = TargetDomain(targetObject);
                 if (d == 0) return;
-                for (int i = list.Count - 1; i >= 0; i--)
-                {
-                    int idx, off;
-                    if (list[i] != null && w.IndexOf.TryGetValue(list[i], out idx) && w.Off.TryGetValue(idx, out off) && (off & d) != 0) list.RemoveAt(i);
-                }
+                string offered = _debug ? ListIdx(w, list) : null;
+                OvSelectorFilter(obj, w, d, list);
+                w.PurgeAgain = 0;   // the game also gives a gun task to EVERY gun with the ammunition (not via the selector): the rules check runs right after this distribution
+                if (IsJoinTask(obj, ammoId, targetObject))
+                    for (int i = list.Count - 1; i >= 0; i--) if (list[i] != null && R.B(R.F(list[i], "_executingEngageTask"))) list.RemoveAt(i);   // a join task is for the free mounts
+                if (_debug) TraceLimited("chipsel" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj) + ammoId, 3f,
+                    "chip selector: " + UidName(obj) + " " + ammoId + " -> " + UidName(targetObject) + " at " + StNames[CurSt(obj)] + ": offered " + offered + " kept " + ListIdx(w, list));
             }
             catch (Exception e) { Trace("weapons selector: " + e.Message); }
         }
@@ -914,11 +985,11 @@ namespace AlternativeWeaponsControl
             {
                 var unit = R.F(__instance, "_baseObject");
                 UnitW w;
-                if (unit == null || !UnitsW.TryGetValue(unit, out w) || w.Off.Count == 0) return;
+                if (unit == null || !UnitsW.TryGetValue(unit, out w) || w.OvCount == 0) return;
                 SyncDoctrine(unit, w, false);
                 CachedLaunchers(unit, w);
                 int idx, off;
-                if (!w.IndexOf.TryGetValue(__instance, out idx) || !w.Off.TryGetValue(idx, out off) || off == 0) return;
+                if (!w.IndexOf.TryGetValue(__instance, out idx) || !OffNow(unit, w).TryGetValue(idx, out off) || off == 0) return;
                 var cur = R.F(__instance, "_currentClosestTarget");
                 if (cur != null && (off & TargetDomain(cur)) != 0) R.SetF(__instance, "_currentClosestTarget", null);
                 var skip = _ciwsSkip ?? (_ciwsSkip = new HashSet<Vector3>());

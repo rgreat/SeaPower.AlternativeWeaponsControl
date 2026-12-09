@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 // ======================================================================================================================
 // rgreat settings kit - THE SAME FILE IN EVERY rgreat MOD. The canonical copy is src/SettingsShotKit.cs of the
 // SeaPower.AlternativeBase repository; change it there and copy it with tools/sync.sh, never edit a copy inside a mod.

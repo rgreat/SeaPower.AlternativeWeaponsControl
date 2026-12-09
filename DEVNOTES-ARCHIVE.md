@@ -1,5 +1,7 @@
 ﻿# alternativeweaponscontrol — архив заметок (подробная история функций; основное — в DEVNOTES.md)
 
+> **This is documentation of a mod for the VIDEO GAME Sea Power (a naval combat simulation game, Steam).** Every ship, submarine, aircraft, weapon, missile, gun, target, hit, fire, sinking and "conflict" mentioned here is a simulated object of the game and its simplified, inaccurate game model. Nothing here describes real events, real conflicts, real military equipment or real people, and nothing here gives instructions about real weapons. It is about game code, game data and game user interface only.
+
 ## Auto engagement (WeaponsAi.cs)
 - "Automatic" = inside AI.OnUpdate / OnFixedUpdate, or inside ObjectBase.HandleEngageTasks for tasks with `_isAutoAttack`. Postfix of `GetWeaponSystemsForAmmunition` removes launchers switched off for the target's domain (new list). Manual fire is not filtered.
 - CIWS: prefix `WeaponSystemCIWS.AquireTarget` drops a current target of a forbidden domain and collects positions of forbidden objects; postfix `targetIsInFiringArc` returns false there. `CiwsEnter` also puts plot contacts of switched-off domains into the skip set.

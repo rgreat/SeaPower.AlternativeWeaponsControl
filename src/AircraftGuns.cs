@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -107,9 +108,12 @@ namespace AlternativeWeaponsControl
         static bool AnyAamAllowed(object unit)
         {
             var w = W(unit);
+            int st = CurSt(unit);
             foreach (var l in CachedLaunchers(unit, w))
             {
-                if ((l.Domains & DAir) == 0 || !Effective(unit, w, l, DAir)) continue;
+                if ((l.Domains & DAir) == 0) continue;
+                int o = Ov(w, st, l.Index, DAir);   // the player's circle at the current status, else what the rules allow at Free (an aircraft defends itself on Tight too)
+                if (o != 0 ? o < 0 : !RulesAt(unit, l, DAir, 0)) continue;
                 for (int i = 0; i < l.Ammo.Count; i++)
                 {
                     if ((l.AmmoDom[i] & DAir) == 0) continue;

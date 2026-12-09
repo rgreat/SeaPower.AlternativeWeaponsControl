@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Globalization;
@@ -39,7 +40,8 @@ namespace AlternativeWeaponsControl
                 var barrels = R.F(ws, "_barrels") as IList;
                 const float U = 67.200066f;
                 var sb = new StringBuilder();
-                sb.Append("salvo ").Append(UName(bo)).Append(' ').Append(R.S(R.F(ws, "_systemName"))).Append(" x").Append(barrels == null ? 0 : barrels.Count)
+                int wsIx = -1; try { var wl = R.F(R.F(bo, "_obp"), "_weaponSystems") as IList; if (wl != null) wsIx = wl.IndexOf(ws); } catch { }
+                sb.Append("salvo ").Append(UName(bo)).Append(' ').Append(SysName(ws)).Append(" #").Append(wsIx).Append(" x").Append(barrels == null ? 0 : barrels.Count)
                   .Append(' ').Append(ap == null ? "?" : R.S(R.F(ap, "_ammunitionFileName"))).Append(" -> ").Append(UName(tgt))
                   .Append(" R=").Append((dist * U / 1852f).ToString("0.00", CultureInfo.InvariantCulture)).Append("nm v=").Append((spd * U * 1.94384f).ToString("0", CultureInfo.InvariantCulture))
                   .Append("kn tof=").Append(tof.ToString("0.0", CultureInfo.InvariantCulture)).Append('s');

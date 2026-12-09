@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.ComponentModel;
@@ -15,7 +16,10 @@ namespace AlternativeWeaponsControl
     /// </summary>
     public partial class AwcPlugin
     {
-        sealed class SoRow { public string Ammo, Name, Sub; public int Cls, Section, Dom; public bool[] Cat = new bool[10]; public object Unit; public bool Absent; }
+        sealed class SoRow { public string Ammo, Name, Sub; public int Cls, Section, Dom; public bool[] Cat = new bool[10]; public object Unit; public bool Absent;
+            public List<SoRow> Alt;   // the same ammunition in the other groups (dual role): a cell its own class cannot engage is the cell of the class that can, in every group
+            public SoRow Native;      // this row with only the cells of its own class: for the group line (the group's rule does not decide the other cells)
+        }
         /// <summary>One section of the game's Standing Orders screen (one tab = one rule set): who it speaks for and where it is shown.</summary>
         sealed class SoCtx
         {
@@ -33,6 +37,9 @@ namespace AlternativeWeaponsControl
             public int Dom = 0;   // the shooter domain of the table on the Global Standing Orders (the tabs: Aircraft, Helicopter, Ship, Submarine, Land)
             public int View = 1;   // 0 changes only, 1 available (the weapons of the units), 2 everything (+ rules of weapons that are not in these units)
             public readonly HashSet<int> OpenSections = new HashSet<int>();
+            public string Preset;   // the preset shown in the drop-down (the last chosen / saved one); null = the default one
+            public int Naming;      // 0, 1 = the name of a new preset is being typed, 2 = a new name for Preset
+            public string NameText; // what was typed (kept over a rebuild)
         }
         static readonly SoUi So = new SoUi();
 
@@ -127,29 +134,6 @@ namespace AlternativeWeaponsControl
         {
             if (state == 2 && vars != null && vars.Count == 2) return vars[1] / 8 == 3 ? SoChipHalves(vars[1], vars[0]) : SoChipHalves(vars[0], vars[1]);   // the look by the rules of the game (grey ring) is the left half
             return SoChip(state < 0 ? 3 : state, level == SoNone ? SoOff : level, anySet, anyFollow);
-        }
-
-        /// <summary>The icon of a preset button: Passive = the palm (as Hold Fire), Defensive = a green shield, Aggressive = the crosshair of Auto-fire on Free, red, with a dot in the centre.</summary>
-        static FrameworkElement SoPresetChip(int preset)
-        {
-            if (preset == 0) return SoChip(3, SoOff, false, false);
-            var g = new Grid { Width = 28f, Height = 28f, Background = WC.Clear };
-            Color pc = preset == 1 ? SoFreeC : SoHoldC;
-            g.Children.Add(new Ellipse { Width = 22f, Height = 22f, Fill = WC.B(Color.FromArgb(51, pc.R, pc.G, pc.B)), Stroke = WC.B(SoRuleC), StrokeThickness = 1.6f, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            if (preset == 1)
-            {
-                g.Children.Add(new Path { Data = Geometry.Parse(IconShield), Fill = WC.B(SoFreeC), Stretch = Stretch.Uniform, Width = 13f, Height = 13f,
-                                          HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false });
-                return g;
-            }
-            float sz = 13f * 1.15f;
-            var cr = new Grid { Width = sz, Height = sz, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-            cr.Children.Add(new Path { Data = Geometry.Parse("M 12 2 L 12 6 M 12 18 L 12 22 M 2 12 L 6 12 M 18 12 L 22 12 M 6 12 A 6 6 0 1 0 18 12 A 6 6 0 1 0 6 12 Z"), Stroke = WC.B(SoHoldC), StrokeThickness = 1.6f,
-                                       StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Stretch = Stretch.Uniform,
-                                       HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch });
-            cr.Children.Add(new Ellipse { Width = sz * 0.14f, Height = sz * 0.14f, Fill = WC.B(SoHoldC), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            g.Children.Add(cr);
-            return g;
         }
 
         /// <summary>One circle. Set here = disc tinted with the level colour + a ring of it; from the level above = dashed orange ring; rule of the game = thin grey ring and a dimmed icon.</summary>
@@ -658,7 +642,7 @@ namespace AlternativeWeaponsControl
             var ks = new List<int>();
             if (info != null) { for (int k2 = 0; k2 < 12; k2++) if ((info.Cls & (1 << k2)) != 0) ks.Add(k2); if (ks.Count == 0) ks.Add(SoClassOfRough(info.Section)); }
             else ks.Add(known ? k.Value : 0);
-            var doneSec = new HashSet<int>();
+            var doneSec = new HashSet<int>(); var made = new List<SoRow>();
             foreach (int kc in ks)
             {
                 if (!doneSec.Add(SoGroup(kc, SoDomMask(c)))) continue;   // Guns + CIWS of aircraft: one row
@@ -671,12 +655,13 @@ namespace AlternativeWeaponsControl
                     row.Dom = info.Dom;
                     int allow = SoAllow(kc);
                     int cm = SoAmmoCats(id);
-                    for (int d = 0; d < 5; d++) if (((row.Dom & allow) & (1 << d)) != 0) foreach (var cat in DomainCats[d]) if ((cm & (1 << cat)) != 0) row.Cat[cat] = true;
+                    for (int d = 0; d < 5; d++) if (((row.Dom & allow) & (1 << d)) != 0) foreach (var cat in DomainCats[d]) if ((cm & (1 << cat)) != 0 && ClassCatOk(row.Cls, cat)) row.Cat[cat] = true;   // no cell where the class can never fire by itself (IsValidCell: no rule applies); a pair gets it from the other class
                 }
                 bool any = false;
                 if (own != null) for (int i = 0; i < 10; i++) if (own[i] != SoNone) { row.Cat[i] = true; any = true; }
-                if (any || info != null) res.Add(row);
+                if (any || info != null) { res.Add(row); made.Add(row); }
             }
+            SoPair(made); SoPrune(c, made);
         }
 
         List<SoRow> SoAbsent(SoCtx c, List<SoRow> present, bool everything)
@@ -856,7 +841,7 @@ namespace AlternativeWeaponsControl
                 int allow = SoAllow(r.Section);
                 int cm = SoAmmoCats(r.Ammo);
                 for (int d = 0; d < 5; d++)
-                    if (((r.Dom & allow) & (1 << d)) != 0) foreach (var cat in DomainCats[d]) if ((cm & (1 << cat)) != 0) r.Cat[cat] = true;
+                    if (((r.Dom & allow) & (1 << d)) != 0) foreach (var cat in DomainCats[d]) if ((cm & (1 << cat)) != 0 && ClassCatOk(r.Cls, cat)) r.Cat[cat] = true;   // no cell where no class of the row can fire by itself (depth charges against ships); a pair gets it from the other class
                 if (string.IsNullOrEmpty(r.Sub)) r.Sub = string.Join(", ", names.ToArray());   // no label in the data: the weapon classes
             }
             // the aircraft of the air groups and every loadout of the tab's aircraft: weapons of these units too, though no launcher holds them now
@@ -869,6 +854,7 @@ namespace AlternativeWeaponsControl
                 foreach (var id in airIds) if (!have.Contains(id) && !SoNotAWeapon(id)) SoMakeRows(c, id, airProxy, false, extra);
                 rows.AddRange(extra);
             }
+            SoPair(rows); SoPrune(c, rows);
             foreach (var r in rows) SoKnown[r.Ammo] = new KeyValuePair<string, int>(r.Name, r.Section);
             rows.Sort(SoCompare);
             c.Rows = rows;
@@ -910,7 +896,7 @@ namespace AlternativeWeaponsControl
         {
             if (c.Own == null) c.Own = SoReadOwn(c.Set, SoDomMask(c));
             int[] l; if (c.Own.TryGetValue(r.Ammo, out l) && l[cat] != SoNone) return l[cat];
-            return SoSectionOwn(c.Own, r.Section, SoDomMask(c), cat);
+            return SoSectionOwn(c.Own, SoCellRow(r, cat).Section, SoDomMask(c), cat);
         }
 
         static int SoExceptionCached(SoCtx c, SoRow r, int cat)
@@ -947,9 +933,74 @@ namespace AlternativeWeaponsControl
 
         /// <summary>The number of the rule that decides the cell in the tab's own list of the game (ResolvedRules, numbered from 1 as the game's Standing Orders window does):
         /// the first rule without conditions that matches the shooter domain, the weapon class, the category and the ammunition; 0 when none (the game's default: Never).</summary>
+        /// <summary>Some weapon class of the mask can engage the target category (AutoEngageRules.CanEngage).</summary>
+        /// <summary>The rows of one ammunition in several groups (dual role: URK-5 is anti-ship and ASW) become a pair: each row shows all the targets of the pair,
+        /// a cell is decided by the class that can engage its target (SoCellRow), so a click in one group shows in the other too.</summary>
+        static void SoPair(List<SoRow> rows)
+        {
+            var by = new Dictionary<string, List<SoRow>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rows) { if (r.Native != null) continue; List<SoRow> l; if (!by.TryGetValue(r.Ammo, out l)) by[r.Ammo] = l = new List<SoRow>(); l.Add(r); }
+            foreach (var l in by.Values)
+            {
+                if (l.Count < 2) continue;
+                var union = new bool[10];
+                foreach (var r in l) for (int i = 0; i < 10; i++) union[i] |= r.Cat[i];
+                foreach (var r in l)
+                {
+                    r.Native = new SoRow { Ammo = r.Ammo, Name = r.Name, Sub = r.Sub, Cls = r.Cls, Section = r.Section, Dom = r.Dom, Unit = r.Unit, Absent = r.Absent, Cat = (bool[])r.Cat.Clone() };
+                    r.Alt = new List<SoRow>(); foreach (var o in l) if (o != r) r.Alt.Add(o);
+                    for (int i = 0; i < 10; i++) r.Cat[i] = union[i];
+                }
+                foreach (var r in l) for (int i = 0; i < 10; i++) if (r.Native.Cat[i] && SoCellRow(r, i) != r) r.Native.Cat[i] = false;   // the group line: not the cells another class of the pair decides (URK-5 against submarines is not an anti-ship cell)
+            }
+        }
+
+        /// <summary>No cell where no weapon class of the row (or of its pair) can engage the target (AutoEngageRules.CanEngage: ASW mortars against ships, anti-ship missiles against submarines):
+        /// no rule ever applies there, the game fires at it only by order. A cell with the ammunition's own rule stays, so it can be cleared.</summary>
+        void SoPrune(SoCtx c, List<SoRow> rows)
+        {
+            if (c.Own == null) c.Own = SoReadOwn(c.Set, SoDomMask(c));
+            foreach (var r in rows)
+            {
+                int[] own; c.Own.TryGetValue(r.Ammo, out own);
+                for (int i = 0; i < 10; i++)
+                {
+                    if (own != null && own[i] != SoNone) continue;
+                    if (r.Cat[i] && !ClassCatOk(SoCellRow(r, i).Cls, i)) r.Cat[i] = false;
+                    if (r.Native != null && r.Native.Cat[i] && !ClassCatOk(r.Cls, i)) r.Native.Cat[i] = false;
+                }
+            }
+        }
+
+        /// <summary>The row whose class decides the cell: the row itself when its class can engage the target, else the paired row (the other group) that can.</summary>
+        static SoRow SoCellRow(SoRow r, int cat)
+        {
+            if (r.Alt == null || ClassCatOk(r.Cls, cat)) return r;
+            foreach (var o in r.Alt) if (ClassCatOk(o.Cls, cat)) return o;
+            return r;
+        }
+
+        /// <summary>The rows of a group line: only the cells of the group's own class.</summary>
+        static List<SoRow> SoNativeRows(List<SoRow> rows)
+        {
+            var res = new List<SoRow>(rows.Count); foreach (var r in rows) res.Add(r.Native ?? r); return res;
+        }
+
+        static bool ClassCatOk(int cls, int cat)
+        {
+            try
+            {
+                var catv = Enum.ToObject(_tAeCat, cat);
+                for (int k = 0; k < 12; k++) if ((cls & (1 << k)) != 0 && (bool)_miCanEngage.Invoke(null, new[] { Enum.ToObject(_tAeClass, k), catv })) return true;
+            }
+            catch { return true; }
+            return false;
+        }
+
         static int SoRuleNoCached(SoCtx c, SoRow r, int cat)
         {
-            string key = r.Ammo + "|" + cat;
+            r = SoCellRow(r, cat);   // a dual-role pair: the class that can engage the target
+            string key = r.Ammo + "|" + r.Cls + "|" + cat;   // the class too: one ammunition can be listed under two weapon classes (dual role) with different answers
             int no;
             if (c.RuleNo.TryGetValue(key, out no)) return no;
             no = 0;
@@ -962,11 +1013,13 @@ namespace AlternativeWeaponsControl
                 if (rules != null && _miMatches != null && d >= 0)
                 {
                     var dom = Enum.ToObject(_tAeDomain, d); var catv = Enum.ToObject(_tAeCat, cat);
+                    bool valid = false;
                     for (int k = 0; k < 12 && no == 0; k++)
                     {
                         if ((r.Cls & (1 << k)) == 0) continue;
                         var clsv = Enum.ToObject(_tAeClass, k);
                         if (!(bool)_miCanEngage.Invoke(null, new[] { clsv, catv })) continue;
+                        valid = true;
                         for (int i = 0; i < rules.Count; i++)
                         {
                             var rule = rules[i];
@@ -974,6 +1027,7 @@ namespace AlternativeWeaponsControl
                             no = i + 1; break;
                         }
                     }
+                    if (!valid) no = -1;   // no weapon class of the ammunition can engage this target category at all: no rule can ever apply
                 }
             }
             catch (Exception e) { TraceLimited("so-ruleno", 60f, "so rule number: " + e.Message); }
@@ -985,10 +1039,12 @@ namespace AlternativeWeaponsControl
         static string SoRuleNosText(SoCtx c, List<SoRow> rows, int[] cats)
         {
             var nos = new SortedSet<int>(); bool none = false;
-            foreach (var r in rows) foreach (var cat in cats) { if (!r.Cat[cat]) continue; int n = SoRuleNoCached(c, r, cat); if (n > 0) nos.Add(n); else none = true; }
+            bool cannot = false;
+            foreach (var r in rows) foreach (var cat in cats) { if (!r.Cat[cat]) continue; int n = SoRuleNoCached(c, r, cat); if (n > 0) nos.Add(n); else if (n < 0) cannot = true; else none = true; }
             var parts = new List<string>(); foreach (var n in nos) parts.Add("#" + n);
             string t = parts.Count == 0 ? Loc.T("so.ruleNone") : Loc.F(parts.Count == 1 ? "so.ruleNo1" : "so.ruleNos", string.Join(", ", parts.ToArray()));
             if (none && parts.Count > 0) t += "; " + Loc.T("so.ruleNone");
+            if (cannot) t = parts.Count == 0 && !none ? Loc.T("so.ruleCannot") : t + "; " + Loc.T("so.ruleCannot");
             return t;
         }
 
@@ -997,7 +1053,8 @@ namespace AlternativeWeaponsControl
             var parent = R.P(c.Set, "ParentSetting");
             string sig = c.BuildSig ?? (c.BuildSig = SoSig(parent ?? c.Set));   // once per build
             if (sig != c.AboveSig) { c.Above.Clear(); c.Rule.Clear(); c.AboveSig = sig; }
-            string key = r.Ammo + "|" + cat;
+            r = SoCellRow(r, cat);   // a dual-role pair: the class that can engage the target
+            string key = r.Ammo + "|" + r.Cls + "|" + cat;   // the class too: one ammunition can be listed under two weapon classes (dual role) with different answers
             has = parent != null;
             int lv;
             if (!c.Above.TryGetValue(key, out lv)) { bool h; lv = SoAbove(r.Unit, c.Set, r.Ammo, r.Cls, cat, out h); c.Above[key] = lv; }
@@ -1097,28 +1154,7 @@ namespace AlternativeWeaponsControl
                 view.Children.Add(b);
             }
             bar.Children.Add(view);
-            var presets = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            int[] pl = { SoOff, SoFree, SoHold };
-            var pt = T(Loc.T("so.presets"), WC.Dim, 11f + F); pt.VerticalAlignment = VerticalAlignment.Center; pt.Margin = new Thickness(0f, 0f, 4f, 0f); presets.Children.Add(pt);
-            for (int p = 0; p < 3; p++)
-            {
-                int preset = p;
-                var sp = new StackPanel { Orientation = Orientation.Horizontal };
-                var ic = SoPresetChip(p); ic.Margin = new Thickness(0f, 0f, 6f, 0f);
-                sp.Children.Add(ic);
-                sp.Children.Add(T(Loc.T("so.preset." + p), WC.Sub, 11f + F));
-                var b = new Border { Child = sp, Padding = new Thickness(8f, 3f, 10f, 3f), Margin = new Thickness(6f, 0f, 0f, 0f), Background = WC.B(WC.BtnBg), BorderBrush = WC.B(WC.BtnLine),
-                                     BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f) };
-                var pm = SoPresetModRules(p);
-                string modLine = (pm.Tight >= 0 ? "\n" + Loc.T("tab.onTight") + ": " + Loc.T(pm.Tight == 1 ? "so.modOn" : "so.modOff") : "") + (pm.Free >= 0 ? "\n" + Loc.T("tab.onFree") + ": " + Loc.T(pm.Free == 1 ? "so.modOn" : "so.modOff") : "")
-                               + (!float.IsNaN(pm.Knots) ? "\n" + Loc.T("lbl.Fire/UnknownAirMinKnots") + ": " + pm.Knots.ToString("0.##", CultureInfo.InvariantCulture) + " " + Loc.Or("unit.Fire/UnknownAirMinKnots", "kn") : "")
-                               + (!float.IsNaN(pm.Nm) ? "\n" + Loc.T("lbl.Fire/UnknownAirMaxNm") + ": " + pm.Nm.ToString("0.##", CultureInfo.InvariantCulture) + " nm" : "");
-                SetTipWrap(b, Loc.F("so.presetTip." + p, SoArgs(true)) + modLine + "\n\n" + (SoPresetExists(p) ? Loc.T("so.presetSaved") + "\n" : "") + Loc.T("so.presetHint"));
-                Hover(b, WC.BtnBg, WC.BtnHover);
-                Click(b, () => SoPreset(c, preset));
-                b.MouseRightButtonUp += (s, e) => { try { SoPresetMenu(c, preset, b); } catch (Exception ex) { Trace("so preset menu: " + ex.Message); } e.Handled = true; };
-                presets.Children.Add(b);
-            }
+            var presets = SoPresetBar(c);
             Grid.SetColumn(presets, 1); bar.Children.Add(presets);
             var card = new StackPanel();   // what belongs to the tab (its table); the option for the unlisted weapons is for all the tabs: outside the frame
             if (c.Scope == ScopeTaskforce) root.Children.Insert(0, bar); else card.Children.Add(bar);   // the view and the presets are for all the tabs: above them
@@ -1172,10 +1208,10 @@ namespace AlternativeWeaponsControl
             {
                 int sec = secRows[0].Section;
                 bool open = So.OpenSections.Contains(sec), anyOwn = false;
-                foreach (var r in secRows) for (int cat = 0; cat < 10; cat++) if (r.Cat[cat] && SoOwnCached(c, r, cat) != SoNone) anyOwn = true;
+                foreach (var r in SoNativeRows(secRows)) for (int cat = 0; cat < 10; cat++) if (r.Cat[cat] && SoOwnCached(c, r, cat) != SoNone) anyOwn = true;
                 if (vmode == 0 && !anyOwn) continue;
                 shown++;
-                list.Children.Add(SoLine(c, secRows, SoSecName(sec), null, true, open, () => { if (!So.OpenSections.Remove(sec)) So.OpenSections.Add(sec); SoRefill(c); }));
+                list.Children.Add(SoLine(c, SoNativeRows(secRows), SoSecName(sec), null, true, open, () => { if (!So.OpenSections.Remove(sec)) So.OpenSections.Add(sec); SoRefill(c); }));
                 if (!open) continue;
                 foreach (var r in secRows)
                 {
@@ -1585,24 +1621,133 @@ namespace AlternativeWeaponsControl
             return b;
         }
 
-        /// <summary>The right click menu of a preset button: "Save preset" = the current rule settings of the shown scope become the preset (a file next to the mod's settings).</summary>
-        void SoPresetMenu(SoCtx c, int preset, FrameworkElement at)
+        static string SoPresetShown(string name) { return name ?? Loc.T("so.presetDefault"); }
+
+        /// <summary>"Presets:" + the drop-down of the presets (a click opens the menu: choose = apply; save, save as new, rename, delete), or the box for a name while one is typed.</summary>
+        FrameworkElement SoPresetBar(SoCtx c)
+        {
+            const float F = 2f;   // the screen's text is larger than the tab's
+            var presets = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var pt = T(Loc.T("so.presets"), WC.Dim, 11f + F); pt.VerticalAlignment = VerticalAlignment.Center; pt.Margin = new Thickness(0f, 0f, 6f, 0f); presets.Children.Add(pt);
+            if (So.Preset != null && !SoPresetExists(So.Preset)) So.Preset = null;   // deleted or renamed outside the game
+            if (So.Naming != 0) { presets.Children.Add(SoPresetNameBox(c)); return presets; }
+            var sp = new Grid();   // like a combo box: the name on the left, the arrow at the right edge
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star) });
+            sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var nt = T(SoPresetShown(So.Preset), WC.Sub, 11f + F); nt.VerticalAlignment = VerticalAlignment.Center; nt.TextTrimming = TextTrimming.CharacterEllipsis;
+            sp.Children.Add(nt);
+            var arrow = new Path { Data = Geometry.Parse("M 0 0 L 8 0 L 4 5 Z"), Fill = WC.B(WC.Dim), Width = 8f, Height = 5f, Stretch = Stretch.None, Margin = new Thickness(12f, 1f, 0f, 0f),
+                                   VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            Grid.SetColumn(arrow, 1); sp.Children.Add(arrow);
+            var b = new Border { Child = sp, Padding = new Thickness(10f, 3f, 10f, 3f), Width = 170f, Background = WC.B(WC.BtnBg), BorderBrush = WC.B(WC.BtnLine),
+                                 BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f), VerticalAlignment = VerticalAlignment.Center };
+            var pm = SoPresetModRules(So.Preset);
+            string modLine = (pm.Tight >= 0 ? "\n" + Loc.T("tab.onTight") + ": " + Loc.T(pm.Tight == 1 ? "so.modOn" : "so.modOff") : "") + (pm.Free >= 0 ? "\n" + Loc.T("tab.onFree") + ": " + Loc.T(pm.Free == 1 ? "so.modOn" : "so.modOff") : "")
+                           + (!float.IsNaN(pm.Knots) ? "\n" + Loc.T("lbl.Fire/UnknownAirMinKnots") + ": " + pm.Knots.ToString("0.##", CultureInfo.InvariantCulture) + " " + Loc.Or("unit.Fire/UnknownAirMinKnots", "kn") : "")
+                           + (!float.IsNaN(pm.Nm) ? "\n" + Loc.T("lbl.Fire/UnknownAirMaxNm") + ": " + pm.Nm.ToString("0.##", CultureInfo.InvariantCulture) + " nm" : "");
+            SetTipWrap(b, Mk('w', SoPresetShown(So.Preset)) + (So.Preset == null ? " " + Mk('k', "(" + Loc.T(SoPresetExists(null) ? "so.presetDefaultSaved" : "so.presetDefaultBuiltIn") + ")") : "")
+                          + modLine + "\n\n" + Loc.F("so.presetHint", Loc.T("so.presetDefault")));
+            Hover(b, WC.BtnBg, WC.BtnHover);
+            Click(b, () => { try { SoPresetMenu(c, b); } catch (Exception ex) { Trace("so preset menu: " + ex.Message); } });
+            b.MouseRightButtonUp += (s, e) => { try { SoPresetMenu(c, b); } catch (Exception ex) { Trace("so preset menu: " + ex.Message); } e.Handled = true; };
+            presets.Children.Add(b);
+            return presets;
+        }
+
+        /// <summary>The box for the name of a new preset / the new name of one: Enter or the tick = OK, Esc or the cross = cancel; a bad name (empty, taken, characters a file cannot have) turns the box red.</summary>
+        FrameworkElement SoPresetNameBox(SoCtx c)
+        {
+            const float F = 2f;   // the screen's text is larger than the tab's
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var box = new TextBox { Text = So.NameText ?? "", Width = 160f, Height = 24f, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(4f, 0f, 4f, 0f),
+                                    Background = WC.B(WC.BtnBg), Foreground = WC.B(WC.Text), BorderBrush = WC.B(WC.BtnLine), BorderThickness = new Thickness(1f) };
+            SetTipWrap(box, Loc.T(So.Naming == 1 ? "so.presetNameNew" : "so.presetNameRename") + "\n" + Mk('k', Loc.T("so.presetNameKeys")));
+            Action done = () => { So.Naming = 0; So.NameText = null; SettingsWindow.TypingOff(); SoRefill(c); };
+            Action ok = () =>
+            {
+                string name = SoPresetNameOk(box.Text, So.Naming == 2 ? So.Preset : null);
+                if (name == null) { box.BorderBrush = WC.B(SoHoldC); SetTipWrap(box, Loc.T("so.presetNameBad")); return; }
+                bool good = So.Naming == 1 ? SoPresetSave(c.Set, SoDomMask(c), name, SoModRulesNow(c)) : SoPresetRename(So.Preset, name);
+                if (good) So.Preset = name;
+                done();
+            };
+            box.TextChanged += (s, e) => { So.NameText = box.Text; box.BorderBrush = WC.B(WC.BtnLine); };
+            box.GotFocus += (s, e) => SettingsWindow.TypingOn();
+            box.LostFocus += (s, e) => SettingsWindow.TypingOff();
+            box.KeyDown += (s, e) =>
+            {
+                try
+                {
+                    if (e.Key == Key.Enter) { e.Handled = true; ok(); }
+                    else if (e.Key == Key.Escape) { e.Handled = true; done(); }
+                }
+                catch (Exception ex) { Trace("so preset name: " + ex.Message); }
+            };
+            box.Loaded += (s, e) => { try { box.Focus(); box.SelectAll(); } catch { } };
+            row.Children.Add(box);
+            Func<string, Color, Action, Border> btn = (geo, col, a) =>
+            {
+                var ic = new Path { Data = Geometry.Parse(geo), Stroke = WC.B(col), StrokeThickness = 2f, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                                    StrokeLineJoin = PenLineJoin.Round, Width = 12f, Height = 12f, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+                var bb = new Border { Child = ic, Padding = new Thickness(8f, 5f, 8f, 5f), Margin = new Thickness(4f, 0f, 0f, 0f), Background = WC.B(WC.BtnBg),
+                                      BorderBrush = WC.B(WC.BtnLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f), VerticalAlignment = VerticalAlignment.Center };
+                Hover(bb, WC.BtnBg, WC.BtnHover);
+                Click(bb, () => { try { a(); } catch (Exception ex) { Trace("so preset name: " + ex.Message); } });
+                return bb;
+            };
+            row.Children.Add(btn("M 1 6 L 4.5 10 L 11 2", SoFreeC, ok));   // a tick
+            row.Children.Add(btn("M 2 2 L 10 10 M 10 2 L 2 10", WC.Sub, done));   // a cross
+            return row;
+        }
+
+        /// <summary>The menu of the presets: the default one and the player's ones (a click applies it to the tab and shows it in the drop-down); then for the shown one:
+        /// save the current settings into it, save as a new preset, rename, delete (the default one: back to its built-in values, when it was saved over).</summary>
+        void SoPresetMenu(SoCtx c, FrameworkElement at)
         {
             var menu = new ContextMenu();
-            var mi = new MenuItem { Header = Loc.T("so.presetSave") };
-            mi.Click += (s, e) => { try { if (SoPresetSave(c.Set, SoDomMask(c), preset, SoModRulesNow(c))) SoRefill(c); } catch (Exception ex) { Trace("so preset save: " + ex.Message); } };
-            menu.Items.Add(mi);
+            try { menu.MinWidth = at.ActualWidth; } catch { }   // at least as wide as the drop-down
+            var names = new List<string> { null }; names.AddRange(SoPresetNames());
+            foreach (var n in names)
+            {
+                string name = n;
+                var mi = new MenuItem { Header = SoPresetShown(name), IsCheckable = true, IsChecked = string.Equals(name, So.Preset, StringComparison.OrdinalIgnoreCase) };
+                mi.Click += (s, e) => { try { So.Preset = name; SoPreset(c, name); } catch (Exception ex) { Trace("so preset: " + ex.Message); } };
+                menu.Items.Add(mi);
+            }
+            menu.Items.Add(new Separator());
+            string cur = So.Preset, shown = SoPresetShown(cur);
+            var save = new MenuItem { Header = Loc.F("so.presetSaveTo", shown) };
+            save.Click += (s, e) => { try { if (SoPresetSave(c.Set, SoDomMask(c), cur, SoModRulesNow(c))) SoRefill(c); } catch (Exception ex) { Trace("so preset save: " + ex.Message); } };
+            menu.Items.Add(save);
+            var add = new MenuItem { Header = Loc.T("so.presetNew") };
+            add.Click += (s, e) => { So.Naming = 1; So.NameText = ""; SoRefill(c); };
+            menu.Items.Add(add);
+            if (cur != null)
+            {
+                var ren = new MenuItem { Header = Loc.F("so.presetRename", shown) };
+                ren.Click += (s, e) => { So.Naming = 2; So.NameText = cur; SoRefill(c); };
+                menu.Items.Add(ren);
+            }
+            if (cur != null || SoPresetExists(null))
+            {
+                var del = new MenuItem { Header = Loc.F(cur != null ? "so.presetDelete" : "so.presetReset", shown) };
+                var yes = new MenuItem { Header = Loc.T("so.presetSure") };
+                yes.Click += (s, e) => { try { if (SoPresetDelete(cur)) { So.Preset = null; SoRefill(c); } } catch (Exception ex) { Trace("so preset delete: " + ex.Message); } };
+                del.Items.Add(yes);
+                menu.Items.Add(del);
+            }
             menu.PlacementTarget = at;
             menu.Placement = PlacementMode.Bottom;
             at.ContextMenu = menu;
             menu.IsOpen = true;
         }
 
-        /// <summary>Passive: everything Off; Defensive: Tight against aircraft, Free against missiles, Off against the rest; Aggressive: Free against everything.</summary>
-        void SoPreset(SoCtx c, int preset)
+        /// <summary>Applies a preset to the tab: its rules per shooter domain (the default one: for a domain it has no section for, one rule per group: Tight against aircraft,
+        /// Free against missiles, Off against the rest), "weapons that no rule covers" and the mod's fire rules. A player's preset leaves the domains it has no section for as they are.</summary>
+        void SoPreset(SoCtx c, string name)
         {
             var rows = SoRows(c); int dm = SoDomMask(c);
-            int unc; var saved = SoPresetLoad(preset, out unc);   // the player's own version (right click: save preset), per shooter domain
+            int unc; var saved = SoPresetLoad(name, out unc);
             SoEdit(c.Set, dm, (d, map) =>
             {
                 Dictionary<string, int[]> sm;
@@ -1612,18 +1757,21 @@ namespace AlternativeWeaponsControl
                     foreach (var kv in sm) map[kv.Key] = (int[])kv.Value.Clone();
                     return;
                 }
-                foreach (var secRows in SoBySection(rows))   // the built-in preset: one rule per group (weapon class), not per ammunition
+                if (name != null) return;
+                map.Clear();
+                foreach (var secRows in SoBySection(rows))
                     for (int k = 0; k < 10; k++)
                     {
                         bool any = false; foreach (var r in secRows) if (r.Cat[k]) any = true;
                         bool airCat = Array.IndexOf(DomainCats[0], k) >= 0;
-                        // air + missiles | the rest; Defensive: aircraft also on Weapons Tight (the release game's "On Tight: engage hostile aircraft")
-                        if (any) SoSetSection(map, secRows, dm, k, k <= 5 ? (preset == 0 ? SoOff : preset == 1 && airCat ? SoTight : SoFree) : (preset == 2 ? SoFree : SoOff));
+                        if (any) SoSetSection(map, secRows, dm, k, k <= 5 ? (airCat ? SoTight : SoFree) : SoOff);
                     }
             });
-            if (unc >= 0) SoSetUncovered(c.Set, AllDomains(), unc);   // "weapons that no rule covers" is part of a saved preset
-            SoApplyModRules(c, SoPresetModRules(preset));
+            if (unc >= 0) SoSetUncovered(c.Set, AllDomains(), unc);   // "weapons that no rule covers" is part of a preset
+            SoApplyModRules(c, SoPresetModRules(name));
+            Trace("so preset applied: " + SoPresetShown(name));
             SoChanged(c);
+            SoRefill(c);
         }
 
         /// <summary>The ships of the tab (Global: all of them; Formation; Unit) whose mod fire rules a preset sets.</summary>
@@ -1674,7 +1822,7 @@ namespace AlternativeWeaponsControl
             foreach (var u in ships)
             {
                 var w = W(u);
-                if (m.Tight >= 0) w.TightAirSet = m.Tight;   // (the table and its presets exist only with the beta's rules)
+                if (m.Tight >= 0) { w.TightAirSet = m.Tight; w.DocFrame = -1; }   // (the table and its presets exist only with the beta's rules)
                 if (m.Free >= 0) w.FreeAirSet = m.Free;
                 w.SnapInit = false; SyncDoctrine(u, w);
             }

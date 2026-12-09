@@ -1,3 +1,5 @@
+This is documentation of a mod for the VIDEO GAME Sea Power (a naval combat simulation game, Steam). Every ship, submarine, aircraft, weapon, target and event mentioned here is a simulated object of the game and its simplified, inaccurate game model. Nothing here describes real events, real conflicts, real military equipment or real people.
+
 Done:
 - Кнопки в нижней части закладки Weapons не кликаются. Исправить.
 - Противокорабельные торпеды без возможности атаки подлодок не должны быть в группе ASW. Ибо ASW - противолодочное оружие.

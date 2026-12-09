@@ -1,8 +1,8 @@
-Version 2.0.1.
+Version 2.1.0.
 
 Adds a new [b]Weapons[/b] tab in the Unit Status window of your units, and a set of combat improvements.
 
-[h1]Mod require [b]R.A.T.S. Keel[/b] or [b]Anchor Chain[/b][/h1]
+[h1]Mod require [b]RATS Keel[/b] or [b]Anchor Chain[/b][/h1]
 
 [h1]Features[/h1]
 [h3]Weapons tab in Unit Status[/h3]
@@ -12,11 +12,18 @@ State of each launcher and its current target, ammunition left, fire-control cha
 Drag a group title (SAM, GUNS, …) to reorder the groups.
 [*][b]Ground vehicles, land installations, aircraft and helicopters[/b] get the tab too.
 [*][b]Fire orders[/b] for a group, an ammunition or one launcher: pick the target on the map, salvo and launch options, cease fire, reload. A launcher given its own target fires at it and waits while it is busy or no fire-control channel is free. Kept in saved games.
-[*][b]Automatic use[/b] per launcher and target domain (aircraft, missiles, surface ships, submarines, land): switch off what the AI may use by itself - e.g. keep the long-range SAMs for aircraft. Merged with the unit's Standing Orders; kept in saved games; manual fire is never restricted. A click goes On, Off, then back to Standing Orders. A rule with Always forces a switch on at any status, Hold included (amber ring, green core).
-[*][b]Weapons status[/b] (Free / Tight / Hold) with "On Tight: engage hostile aircraft" and "On Free: engage unidentified aircraft" at the top of the tab. The second one engages fast (500 kn+) unidentified aircraft heading towards the ship within 20 nm; it does not know whose they are. Default: off for your ships, on for enemy AI.
-[*][b]Strict EMCON[/b] next to Free / Tight / Hold: turns the unit's radars off and none can be turned on, even to engage a target; they come back when it ends. Radar directors that serve only guns keep working as silent optical ones: not heard by ESM, accuracy between local control and the radar (a Guns tab setting), no tracking of shells in flight, range and night by the rules of optics.
-[*][b]Launcher statuses[/b] also tell "Assessing n%", "Waiting for sensor" and "Sensor inoperable". Guns, RBU and bombs do not show "Sensors Offline".
-[*][b]Aircraft:[/b] "Max-rate turns" button (beta game only) (menu of minimum speed, G meter): tight turns with all the load factor the aircraft has. Aircraft with missiles turned off chase and shoot with their cannon (AI tab option), and the AI no longer wipes your waiting orders.
+[*][b]Automatic use[/b] per launcher and target domain (aircraft, missiles, surface, submarines, land) - e.g. keep the long-range SAMs for aircraft. The dot of a switch shows whether the launcher fires by itself at the current Free / Tight / Hold; a click turns it on or off for this unit, a right click gives it back to the Standing Orders. Attacks no longer allowed are stopped; your own orders are never restricted.
+[*][b]Weapons status[/b] (Free / Tight / Hold) with "On Tight: engage hostile aircraft" and "On Free: engage unidentified aircraft" (fast aircraft heading towards the ship within 20 nm) at the top of the tab.
+[*][b]Strict EMCON[/b] next to Free / Tight / Hold: the unit's radars stay off, even to engage a target. Radar directors that serve only guns work as silent optical ones.
+[*][b]Launcher statuses[/b] also tell "Assessing n%", "Waiting for sensor", "Sensor inoperable" and "Target too close". Guns, RBU and bombs do not show "Sensors Offline".
+[*][b]Aircraft:[/b] "Max-rate turns" button (beta game only) (menu of minimum speed, G meter): tight turns with all the load factor the aircraft has. Aircraft with missiles off chase and shoot with their cannon; the AI no longer wipes your waiting orders.
+[/olist]
+
+[h3]Engagement Rules (beta game)[/h3]
+[olist]
+[*][b]A simple table in the Standing Orders screen[/b] (Global, Formation, Unit): weapon groups and their weapons against target types. One click sets Free / Tight / Always / Never for a whole group or one weapon; the game's own rules are written, the hints name the rule that decides. Cells only where the weapon can really attack the target.
+[*][b]Presets[/b] in a drop-down: add, save, rename and delete your own; "Default" is always there.
+[*][b]Dual-role missiles[/b] (anti-ship and ASW) follow the anti-ship rules against ships and the ASW rules against submarines.
 [/olist]
 
 [h3]SAM launchers[/h3]
@@ -24,8 +31,9 @@ Drag a group title (SAM, GUNS, …) to reorder the groups.
 [*][b]Readiness button:[/b] load the missiles onto the rails now, or put them away (automatically after 15 minutes if unused). A hot launcher loads the next missiles by itself while they are needed.
 [*][b]Reload button:[/b] unloads the rails, waits a moment, then loads them again. It is grey while the launcher is busy.
 [*][b]Clear statuses:[/b] Rails empty, Loading rails, Unloading rails, a countdown of the pause after an unloading, and Empty (grey) for a launcher out of missiles.
-[*][b]Auto-charge[/b] when an unknown aircraft approaches. Works for AI ships too.
-[*][b]On Tight: fire only in no-escape zone[/b] (Fire; off): the ships' automatic SAM fire on Weapons Tight waits until the aircraft is inside the missile's no-escape zone.
+[*][b]Auto-charge[/b] when an unknown aircraft approaches or an order needs the missile; once loading started, the missiles stay on the rails. Works for AI ships too.
+[*][b]No automatic reload of partly loaded rails[/b] (beta game).
+[*][b]On Tight: fire only in no-escape zone[/b] (option, off).
 [/olist]
 
 [h3]Fire and guns[/h3]
@@ -37,22 +45,22 @@ Drag a group title (SAM, GUNS, …) to reorder the groups.
 [*][b]Bottom panel weapons act as Fire[/b] (on by default): a click on a weapon of the bottom panel shows the red zones.
 [*][b]Disable AI cheating:[/b] the game's AI engages only contacts whose true side is hostile, which you cannot know. Your ships engage the contacts you marked hostile on the plot.
 [*][b]Close-range accuracy:[/b] "Guns: change maximum accuracy" - best accuracy of guns (default 5 m, the game has about 40 m).
-[*][b]Ammunition pack:[/b] the accuracy and warhead power of 48 gun ammunition types are taken from the author's pack (ammunition_fix.txt in the mod folder). A table in the Guns tab of the settings lists the mod's and the game's values; edit or reset any of them (applies from a mission start).
-[*][b]Gun fixes:[/b] "Click on a target: all guns" orders every gun ammunition that reaches the target, not one; "Unstick guns at long range" and "Local control: no spotting wait" fix guns that idled.
-[*][b]Directors and accuracy[/b] (Guns tab): presets Base / Advanced / WW2 Mod, boost of weak directors, firing solution quality and speed, shell and aiming accuracy. The gun tooltip shows the director, solution and aiming error.
+[*][b]Ammunition pack:[/b] accuracy and warhead power of 48 gun ammunition types from the author's pack; a table in the Guns tab of the settings lets you edit or reset any of them.
+[*][b]Gun fixes:[/b] "Click on a target: all guns" orders every gun that reaches the target; guns no longer idle at long range or on local control.
+[*][b]Directors and accuracy[/b] (Guns tab): presets Base / Advanced / WW2 Mod, firing solution quality and speed, shell and aiming accuracy; the gun tooltip shows them.
 [*][b]Ship chase options:[/b] a ship keeps its course instead of running after RBU targets or aircraft to get them into range.
-[*][b]Fire at a point of the map[/b] (option, on): a right click on the empty map while a gun is being aimed puts an invisible decoy on that point and the guns engage it; the cursor turns grey over the map.
+[*][b]Fire at a point of the map[/b]: a right click on the empty map while a gun is being aimed.
+[*][b]Right click on a target: missiles until destroyed[/b] (on): the launchers keep attacking it.
+[*][b]Orders wait for an unseen target[/b] instead of being lost.
+[*][b]Weapon colours on the bottom panel[/b], as in the Weapons tab.
 [*][b]Scatter for every barrel of a turret[/b] (option, on): each barrel gets its own shell scatter. [b]Big guns without a director[/b] build their own firing solution (option, on).
 [/olist]
 
 [h3]Fire control (optional)[/h3]
 [olist]
-[*][b]Guns take one director,[/b] not all of them as in the game, so the others stay free for other guns and for missiles. On by default.
+[*][b]Guns take one director,[/b] the best for the target, not all of them as in the game, so the others stay free for other guns and for missiles. On by default.
 [*][b]Guns without a free channel aim on local control[/b] (less accurate, worse at night) until a channel frees. Off by default.
 [/olist]
-
-[h3]Special effects[/h3]
-Special effects (flashes, fire light, binoculars normal view, machine gun and hit sound fixes) moved to the mod Alternative Special Effects; install it to keep them. Settings are taken over on its first start.
 
 [h3]Settings and languages[/h3]
 [olist]
@@ -64,7 +72,7 @@ Special effects (flashes, fire light, binoculars normal view, machine gun and hi
 [h1]Compatibility[/h1]
 [list]
 [*]Supports Sea Power version 0.9.3 and newer.
-[*]Loaders: R.A.T.S. Keel or Anchor Chain.
+[*]Loaders: RATS Keel or Anchor Chain.
 [*]Compatible with the WW2 mod; it is recommended to use that mod without its optional dll.
 [*]Can be switched on/off in the game's Mods menu.
 [/list]

@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -115,6 +116,7 @@ namespace AlternativeWeaponsControl
             Add(T2, "grp.sam", "Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T2, "grp.sam", "Ships/NoAutoTopUp", "No automatic reload of partly loaded rails", "", Kind.Bool, 0, 0, 0, "game: reloads");
                         Add(T2, "grp.orders", "Fire/ClickMissilesUntilDestroyed", "Click on a target: missiles until destroyed", "", Kind.Bool, 0, 0, 0, "game: off");
+                        Add(T2, "grp.orders", "Fire/DualRoleRulesPerTarget", "Dual-role missiles: rules per target", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/RememberTargets", "Remember earlier targets", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T3, "grp.gunTargets", "Guns/ClickEngagesAllGuns", "Click on a target: all guns", "", Kind.Bool, 0, 0, 0, "game: one ammunition");
             Add(T3, "grp.gunTargets", "Guns/PointFire", "Fire at a point of the map", "", Kind.Bool, 0, 0, 0, "game: off");
@@ -129,7 +131,8 @@ namespace AlternativeWeaponsControl
             Add(TG, "grp.global", "Guns/MaxAccuracyMeters", "Maximum accuracy", "m", Kind.Number, 1f, 0f, 100f, "~40");
             Add(TG, "grp.global", "Guns/AccuracyMultiplier", "Shell accuracy", "x", Kind.Number, 0.1f, 0.1f, 20f, "1");
             Add(TG, "grp.global", "Guns/FireControlAccuracy", "Aiming accuracy", "x", Kind.Number, 0.1f, 0.1f, 20f, "1");
-            Add(TG, "grp.ammoFix", "Guns/AmmunitionFix", "Custom accuracy and power", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(TG, "grp.ammoFix", "Guns/AmmunitionFixAccuracy", "Custom accuracy", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(TG, "grp.ammoFix", "Guns/AmmunitionFixPower", "Custom power", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TG, "grp.directors", "Guns/WeakDirectorsLift", "Weak directors boost", "%", Kind.Number, 5f, 0f, 100f, "game: 0");
             Add(TG, "grp.directors", "Guns/SolutionBuildSpeed", "Firing solution build speed", "x", Kind.Number, 0.05f, 0.05f, 5f, "game: 1");
             Add(TG, "grp.directors", "Guns/LocalSolutionGrowth", "Solution build speed without a director", "%", Kind.Number, 5f, 10f, 200f, "game: n/a");
@@ -270,6 +273,9 @@ namespace AlternativeWeaponsControl
         static Button Btn(string s, Action click, float minW = 0f) { return _f.Btn(s, click, minW); }
         static TextBox Edit(string text, float width) { return _f.Edit(text, width); }
         static void Typing(bool on) { _f.Typing(on); }
+        /// <summary>The game's hot keys off while a text box of the mod outside this window has the keyboard (the preset name of the Engagement Rules table).</summary>
+        internal static void TypingOn() { _f.Typing(true); }
+        internal static void TypingOff() { _f.Typing(false); }
         static Path Cross(float size) { return WinStyle.Cross(size); }
         static bool TryNum(string s, out float v) { return WinStyle.TryNum(s, out v); }
         static float Num(string s) { return WinStyle.Num(s); }
@@ -349,7 +355,7 @@ namespace AlternativeWeaponsControl
                 }
                 _body.Children.Add(Row(f));
             }
-            if (_curTab == "tabs.guns" && sub == "sub.ammunition" && Flag("Guns/AmmunitionFix")) AmmoTable();
+            if (_curTab == "tabs.guns" && sub == "sub.ammunition" && (Flag("Guns/AmmunitionFixAccuracy") || Flag("Guns/AmmunitionFixPower"))) AmmoTable();
             UpdateStatus();
         }
 
@@ -622,7 +628,7 @@ namespace AlternativeWeaponsControl
         /// <summary>A switch was clicked: the settings that depend on it appear or disappear a couple of frames later (not inside the click of the box being replaced).</summary>
         static void DepsChanged(string key)
         {
-            if (key == "Guns/AmmunitionFix") { _reshow = 2; return; }
+            if (key == "Guns/AmmunitionFixAccuracy" || key == "Guns/AmmunitionFixPower") { _reshow = 2; return; }   // the ammunition table hides its hidden side partly, not as a whole
             foreach (var f in Fields) if (f.Parent == key) { _reshow = 2; return; }
         }
 

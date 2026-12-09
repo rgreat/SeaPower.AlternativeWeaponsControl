@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -8,13 +9,14 @@ using HarmonyLib;
 namespace AlternativeWeaponsControl
 {
     /// <summary>
-    /// [Guns] AmmunitionFix: accuracy (CircularErrorProbable, metres) and warhead power of gun ammunition. Three layers: the game's own ini,
-    /// the author's pack (ammunition_fix.txt in the mod folder: [ammunition file name] then Key=value as in the ini), and the player's
-    /// values (AlternativeWeaponsControl.ammunition.txt next to the .cfg, same format, written by the Ammunition tab of the settings
-    /// window; a key is stored only when it differs from the pack / the game). Not inis of the game: the mod reads the files itself and
-    /// puts the values into the ammunition parameters right after the game has read the ammunition's own ini (postfix of the
-    /// AmmunitionParameters constructor, which also makes the shared masters that Create() clones). The values the game derives from
-    /// Power in the same constructor (dud power, ammunition points) follow it unless the ini set them itself. No polling.
+    /// [Guns] AmmunitionFixAccuracy and AmmunitionFixPower: accuracy (CircularErrorProbable, metres) and warhead power of gun ammunition,
+    /// two independent switches. Three layers: the game's own ini, the author's pack (ammunition_fix.txt in the mod folder:
+    /// [ammunition file name] then Key=value as in the ini), and the player's values (AlternativeWeaponsControl.ammunition.txt next to
+    /// the .cfg, same format, written by the Ammunition tab of the settings window; a key is stored only when it differs from the pack /
+    /// the game). Not inis of the game: the mod reads the files itself and puts the values into the ammunition parameters right after
+    /// the game has read the ammunition's own ini (postfix of the AmmunitionParameters constructor, which also makes the shared masters
+    /// that Create() clones). The values the game derives from Power in the same constructor (dud power, ammunition points) follow it
+    /// unless the ini set them itself. No polling.
     /// </summary>
     public partial class AwcPlugin
     {
@@ -298,17 +300,42 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { Trace("ammo drop: " + e.Message); }
         }
 
+        /// <summary>The value of the single switch of the old versions ([Guns] AmmunitionFix, up to 2.1.0) if it is in the .cfg file: an upgrade seeds both new switches with it. Null = not there.</summary>
+        bool? OldAmmunitionFixSwitch()
+        {
+            try
+            {
+                string p = Cfg.ConfigFilePath; if (string.IsNullOrEmpty(p) || !File.Exists(p)) return null;
+                foreach (var raw in File.ReadAllLines(p))
+                {
+                    var l = raw.Trim();
+                    int eq = l.IndexOf('=');
+                    if (eq <= 0) continue;
+                    if (!l.Substring(0, eq).Trim().Equals("AmmunitionFix", StringComparison.OrdinalIgnoreCase)) continue;
+                    return l.Substring(eq + 1).Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch (Exception e) { Trace("ammo fix migration: " + e.Message); }
+            return null;
+        }
+
         static void AmmoFixPostfix(object __instance)
         {
             try
             {
                 var a = Active; if (a == null || !Enabled) return;
-                bool fix = a._ammoFix != null && a._ammoFix.Value;
+                bool fixAcc = a._ammoFixAcc != null && a._ammoFixAcc.Value;   // Custom accuracy
+                bool fixPow = a._ammoFixPower != null && a._ammoFixPower.Value;   // Custom power
                 float am = a._accuracyMult == null ? 1f : a._accuracyMult.Value;
-                if (!fix && Math.Abs(am - 1f) < 1e-4f) return;
+                if (!fixAcc && !fixPow && Math.Abs(am - 1f) < 1e-4f) return;
                 var name = R.F(__instance, "_ammunitionFileName") as string; if (name == null) return;
                 float[] v = { float.NaN, float.NaN };
-                if (fix) { EnsureAmmoLoaded(); v[0] = AmmoEffective(name, 0); v[1] = AmmoEffective(name, 1); }
+                if (fixAcc || fixPow)
+                {
+                    EnsureAmmoLoaded();
+                    if (fixAcc) v[0] = AmmoEffective(name, 0);
+                    if (fixPow) v[1] = AmmoEffective(name, 1);
+                }
                 // the global accuracy multiplier first: it scales the game's own error radius; the pack's / the player's values below replace it as they are
                 if (am > 0.0001f && Math.Abs(am - 1f) >= 1e-4f)
                 {

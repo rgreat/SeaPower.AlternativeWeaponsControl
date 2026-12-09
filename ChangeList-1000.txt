@@ -1,2 +1,12 @@
-Version 2.0.1
-- Fixed (stable game): a fighter with missiles on now flies to an air target you right-click and attacks it; before, it ignored the order or dropped it.
+Version 2.1.0
+- Beta game: Engagement Rules in the Standing Orders screen: what fires at which targets, one click per group or weapon. Presets: add, save, rename, delete.
+- Missiles with two roles (anti-ship and ASW) follow the rules for each kind of target.
+- Weapons tab switches follow Free / Tight / Hold; a click overrides it for this unit, a right click returns.
+- Automatic attacks stop when no longer allowed; your orders stay.
+- Right click on a target: missiles keep attacking until it is destroyed.
+- SAM: once loading starts the missiles stay on the rails; no reload of partly loaded rails.
+- Orders at a briefly unseen air target are no longer lost.
+- New status "Target too close"; bottom-panel weapon colours; guns pick the best director.
+- Pack warhead power: 1.2 x the game's own everywhere (was up to 3.3 x); your own values are kept.
+- Ammunition table: sorted by power, strongest first, by default; sort by name or power; a click reverses.
+- Fixed: stutter while the Weapons tab is open; single turret switches; stuck guns.

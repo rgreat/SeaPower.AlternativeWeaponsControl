@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -120,7 +121,7 @@ namespace AlternativeWeaponsControl
             var used = new SortedSet<int>();
             bool uncovered = CollectRules(unit, rules, l, d, used);
             var text = FormatRules(rules, used, uncovered);
-            Trace("rule note " + UName(unit) + " / " + l.Name + " / domain " + d + ": " + rules.Count + " rule(s) in the unit's list, deciding: [" + string.Join(",", new List<int>(used).ConvertAll(x => (x + 1).ToString()).ToArray()) + "], uncovered=" + uncovered + ", " + (text.Length == 0 ? "NO TEXT" : text.Replace("\n", " | ")));
+            Trace("rule note " + UName(unit) + " / " + WpnTag(l.Name) + " / domain " + d + ": " + rules.Count + " rule(s) in the unit's list, deciding: [" + string.Join(",", new List<int>(used).ConvertAll(x => (x + 1).ToString()).ToArray()) + "], uncovered=" + uncovered + ", " + (text.Length == 0 ? "NO TEXT" : text.Replace("\n", " | ")));
             return text;
         }
 

@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -239,6 +240,15 @@ namespace AlternativeWeaponsControl
                 int tick = UnityEngine.Time.frameCount + RuntimeHelpers.GetHashCode(ws);
                 if (has ? !b.Pending && tick % 15 != 0 : tick % 30 != 0) return;   // about 4 (2 for a launcher not yet taken) times a second
                 bool hot = R.B(R.P(ws, "IsHot"));
+                // the game's order started the reload count of an empty launcher (cycle model: count first, load after it): that is a charge now - when the order
+                // ends before the count is over (Weapons Tight, the target out of reach, the order cancelled) the rails are still loaded after the count and kept
+                // until the time limit runs out, unless a new order or demand uses them (before: the count ran out and the rails stayed empty)
+                if ((!has || !b.Pending) && _inst != null && _inst._samKeep != null && _inst._samKeep.Value && CycleModel() && IsEngaging(ws)
+                    && R.B(R.F(ws, "_isReloading")) && Loaded(ws) == 0 && MagazineCount(ws) > 0 && R.B(R.P(R.F(ws, "_baseObject"), "IsPlayerObject")))
+                {
+                    Charge(ws, "the order's count: the rails are loaded after it and kept for the time limit");
+                    if (!has) { has = _warmBox.TryGetValue(ws, out b); if (!has) return; }
+                }
                 if (!has)
                 {
                     if (!hot) return;                    // cold and not asked: the game's business
@@ -276,7 +286,7 @@ namespace AlternativeWeaponsControl
                     if (loaded == 0 && Idle(ws) && !IsEngaging(ws) && !b.Pending)
                     {
                         bool wanted = Demand(ws, b, now, true);
-                        if (_debug && !wanted) Trace("sam cancel: a count on empty rails without a demand (" + R.S(R.F(ws, "_systemName")) + ")");
+                        if (_debug && !wanted) Trace("sam cancel: a count on empty rails without a demand (" + SysName(ws) + ")");
                         GoCold(ws);
                         if (wanted && MagazineCount(ws) > 0) Charge(ws, "count on empty rails: demand");
                     }
@@ -384,10 +394,10 @@ namespace AlternativeWeaponsControl
                     {
                         if (t == null) continue;
                         var tg = R.F(t, "_targetObject");
-                        sb.Append(" [uid " + R.I(R.F(t, "_uid")) + " " + R.S(R.F(t, "_ammoId")) + " shots=" + R.I(R.F(t, "_shotsToFire")) + " target=" + (tg == null ? "-" : R.S(R.Call(tg, "getUIDAndName"))) + (tg != null && R.B(R.P(tg, "IsDestroyed")) ? " destroyed" : "") + "]");
+                        sb.Append(" [uid " + R.I(R.F(t, "_uid")) + " " + R.S(R.F(t, "_ammoId")) + " shots=" + R.I(R.F(t, "_shotsToFire")) + " target=" + (tg == null ? "-" : UidName(tg)) + (tg != null && R.B(R.P(tg, "IsDestroyed")) ? " destroyed" : "") + "]");
                     }
                 var taken = R.F(ws, "_takenEngageTask");
-                Trace("sam orders (" + why + ") " + R.S(R.F(ws, "_systemName")) + ": list=" + (tasks == null ? 0 : tasks.Count) + sb + " taken=" + (taken == null ? "none" : "uid " + R.I(R.F(taken, "_uid")) + " shots=" + R.I(R.F(taken, "_shotsToFire"))) + " needHot=" + NeedHot(ws));
+                Trace("sam orders (" + why + ") " + SysName(ws) + ": list=" + (tasks == null ? 0 : tasks.Count) + sb + " taken=" + (taken == null ? "none" : "uid " + R.I(R.F(taken, "_uid")) + " shots=" + R.I(R.F(taken, "_shotsToFire"))) + " needHot=" + NeedHot(ws));
             }
             catch (Exception e) { Trace("sam orders: " + e.Message); }
         }
@@ -478,7 +488,7 @@ namespace AlternativeWeaponsControl
             try
             {
                 int ix = -1; var all = R.F(R.F(R.F(ws, "_baseObject"), "_obp"), "_weaponSystems") as IList; if (all != null) ix = all.IndexOf(ws);
-                return R.S(R.Call(R.F(ws, "_baseObject"), "getUIDAndName")) + " " + R.S(R.F(ws, "_systemName")) + " #" + ix;
+                return UidName(R.F(ws, "_baseObject")) + " " + SysName(ws) + " #" + ix;
             }
             catch { return "?"; }
         }
@@ -497,7 +507,7 @@ namespace AlternativeWeaponsControl
                 if (last[0] == sig) return;
                 last[0] = sig;
                 int ix = -1; try { var all = R.F(R.F(R.F(ws, "_baseObject"), "_obp"), "_weaponSystems") as IList; if (all != null) ix = all.IndexOf(ws); } catch { }
-                Trace("sam load " + R.S(R.Call(R.F(ws, "_baseObject"), "getUIDAndName")) + " " + R.S(R.F(ws, "_systemName")) + " #" + ix + ": " + sig + " t=" + MissionTime().ToString("0.0"));
+                Trace("sam load " + UidName(R.F(ws, "_baseObject")) + " " + SysName(ws) + " #" + ix + ": " + sig + " t=" + MissionTime().ToString("0.0"));
                 if (IsEngaging(ws) || Loaded(ws) == 0) TraceOrders(ws, "state change");
             }
             catch { }
@@ -892,15 +902,15 @@ namespace AlternativeWeaponsControl
                     if (!CanWarm(lw) || R.B(R.P(lw, "IsHot")) || R.B(R.F(lw, "_isReloading")) || IsEngaging(lw) || !Idle(lw) || Loaded(lw) > 0 || MagazineCount(lw) <= 0) continue;
                     Box bx; if (_warmBox.TryGetValue(lw, out bx) && (bx.Pending || bx.Unload)) continue;
                     if (!OpenOrderFor(lw, bo)) continue;
-                    if (_debug) Trace("auto charge: " + R.S(R.Call(bo, "getUIDAndName")) + " " + SamName(lw) + ": an open engage order for its missiles");
+                    if (_debug) Trace("auto charge: " + UidName(bo) + " " + SamName(lw) + ": an open engage order for its missiles");
                     Charge(lw, "auto-charge: engage order");
                 }
                 var launchers = new List<Launcher>();
                 foreach (var l in CachedLaunchers(bo, W(bo)))
-                    if ((l.Domains & DAir) != 0 && CanWarm(l.Ws) && State(bo, l, DAir) != Chip.Off && WarmState(l.Ws).St == 0 && !R.B(R.P(l.Ws, "IsHot"))) launchers.Add(l);
+                    if ((l.Domains & DAir) != 0 && CanWarm(l.Ws) && !PlayerOff(bo, l, DAir) && WarmState(l.Ws).St == 0 && !R.B(R.P(l.Ws, "IsHot"))) launchers.Add(l);
                 if (launchers.Count == 0) return;
                 if (!AirClosing(bo, me._samAutoRange.Value)) return;
-                if (_debug) { var sbn = new System.Text.StringBuilder(); foreach (var l in launchers) sbn.Append(' ').Append(R.S(R.F(l.Ws, "_systemName"))).Append(" #").Append(l.Index).Append(Offline(l.Ws) ? " (Offline)" : ""); Trace("auto charge: " + R.S(R.Call(bo, "getUIDAndName")) + " launchers:" + sbn); }
+                if (_debug) { var sbn = new System.Text.StringBuilder(); foreach (var l in launchers) sbn.Append(' ').Append(SysName(l.Ws)).Append(" #").Append(l.Index).Append(Offline(l.Ws) ? " (Offline)" : ""); Trace("auto charge: " + UidName(bo) + " launchers:" + sbn); }
                 foreach (var l in launchers) Charge(l.Ws, "auto-charge");
             }
             catch (Exception e) { Trace("auto charge: " + e.Message); }
@@ -946,7 +956,7 @@ namespace AlternativeWeaponsControl
                 if (mv is UnityEngine.Vector3) rv -= (UnityEngine.Vector3)mv;
                 rv.y = 0f;
                 if (UnityEngine.Vector3.Dot(rv, d) >= 0f) continue;
-                if (_debug) { try { TraceLimited("demand" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(bo) + "/" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o), 10f, "sam demand: aircraft " + R.S(R.Call(o, "getUIDAndName")) + " " + rs + " " + nm.ToString("0.0") + " nm, closing at " + (rv.magnitude / 0.0076554087f).ToString("0") + " kn"); } catch { } }   // once per 10 s per ship and aircraft
+                if (_debug) { try { TraceLimited("demand" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(bo) + "/" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o), 10f, "sam demand: aircraft " + UidName(o) + " " + rs + " " + nm.ToString("0.0") + " nm, closing at " + (rv.magnitude / 0.0076554087f).ToString("0") + " kn"); } catch { } }   // once per 10 s per ship and aircraft
                 return true;
             }
             return false;

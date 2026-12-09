@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -10,12 +11,25 @@ namespace AlternativeWeaponsControl
     /// the game, accuracy (circular error probable, m) and warhead power with the game's own values beside them, editable; the arrow resets
     /// a row to the game's values. Edits go through the same work copy as the other settings (Apply / OK / Cancel, the yellow dot).
     /// Keys of the work copy: "Ammo/&lt;ammunition&gt;/0" (accuracy) and "Ammo/&lt;ammunition&gt;/1" (power).
+    /// The two switches above the table show and hide their side partly: Custom accuracy hides the Accuracy columns only, Custom power
+    /// the Power columns; the table itself is on while at least one of them is on, and the hidden side keeps its saved values.
+    /// The toolbar sorts the rows: Sort: name (the game's ammunition name) and Sort: power (the applied value, the strongest first);
+    /// a repeated click reverses the order. The rows come sorted by power, the strongest first, until another order is chosen, and both
+    /// sort buttons are shown whenever the table is. The sort is a view state of the window, not a saved setting.
     /// </summary>
     static partial class SettingsWindow
     {
         static bool _ammoFields;
+        static string _ammoSort = "pow";       // the chosen order of the rows: "", "name" or "pow" (a view state, not saved); power by default
+        static bool _ammoSortDesc = true;      // the direction of that order: power, the strongest first
 
         static bool IsAmmo(string key) { return key != null && key.StartsWith("Ammo/", StringComparison.Ordinal); }
+
+        /// <summary>Custom accuracy is on: the Accuracy columns are shown and its values are applied.</summary>
+        static bool AmmoAccOn() { return Flag("Guns/AmmunitionFixAccuracy"); }
+
+        /// <summary>Custom power is on: the Power columns are shown and its values are applied.</summary>
+        static bool AmmoPowOn() { return Flag("Guns/AmmunitionFixPower"); }
 
         static void AmmoKey(string key, out string name, out int which)
         {
@@ -65,6 +79,7 @@ namespace AlternativeWeaponsControl
             _ammoRows = AwcPlugin.AmmoListNames();
             foreach (var n in AwcPlugin.AmmoNames()) AmmoEnsureField(n);
             foreach (var n in _ammoRows) AmmoEnsureField(n);
+            AmmoSortRows();
         }
 
         /// <summary>The window is (re)loaded from the saved settings: the table is the saved list again.</summary>
@@ -73,6 +88,7 @@ namespace AlternativeWeaponsControl
             if (!_ammoFields) return;
             _ammoRows = AwcPlugin.AmmoListNames();
             foreach (var n in _ammoRows) AmmoEnsureField(n);
+            AmmoSortRows();
         }
 
         static bool AmmoListDirty()
@@ -84,6 +100,49 @@ namespace AlternativeWeaponsControl
             return false;
         }
 
+        /// <summary>The name a row is shown under: the game's name of the ammunition, else its id.</summary>
+        static string AmmoRowTitle(string n)
+        {
+            var g = AwcPlugin.AmmoGameValues(n);
+            return g.Title == "?" || string.IsNullOrEmpty(g.Title) ? n : g.Title + " (" + n + ")";
+        }
+
+        static int AmmoCmpTitle(string a, string b) { return string.Compare(AmmoRowTitle(a), AmmoRowTitle(b), StringComparison.CurrentCultureIgnoreCase); }
+
+        /// <summary>The shown power of a row: the value that applies (the player's, else the pack's, else the game's).</summary>
+        static float AmmoRowPower(string n)
+        {
+            float v = AwcPlugin.AmmoEffective(n, 1);
+            if (float.IsNaN(v)) { var g = AwcPlugin.AmmoGameValues(n); v = g.Power; }
+            return float.IsNaN(v) ? 0f : v;
+        }
+
+        /// <summary>Puts the rows into the chosen order ("", "name" or "pow").</summary>
+        static void AmmoSortRows()
+        {
+            if (_ammoRows == null) return;
+            if (_ammoSort == "name") _ammoRows.Sort((a, b) => _ammoSortDesc ? -AmmoCmpTitle(a, b) : AmmoCmpTitle(a, b));
+            else if (_ammoSort == "pow")
+                _ammoRows.Sort((a, b) =>
+                {
+                    float ka = AmmoRowPower(a), kb = AmmoRowPower(b);
+                    if (Math.Abs(ka - kb) < 1e-4f) return AmmoCmpTitle(a, b);   // ties stay by name
+                    int r = ka < kb ? -1 : 1;
+                    return _ammoSortDesc ? -r : r;
+                });
+        }
+
+        /// <summary>A sort button: choose the key, or reverse it when it is chosen already.</summary>
+        static void AmmoSortClick(string what)
+        {
+            if (_ammoSort == what) _ammoSortDesc = !_ammoSortDesc;
+            else { _ammoSort = what; _ammoSortDesc = what == "pow"; }   // name: A..z first; power: the strongest first
+            AmmoSortRows();
+            Show();
+        }
+
+        static string AmmoSortMark(string what) { return _ammoSort != what ? "" : _ammoSortDesc ? " ▼" : " ▲"; }
+
         static Field AmmoField(string name, int which)
         {
             string k = "Ammo/" + name + "/" + which;
@@ -91,10 +150,11 @@ namespace AlternativeWeaponsControl
             return null;
         }
 
-        /// <summary>Apply: the values that differ from the pack / the game become the player's values.</summary>
+        /// <summary>Apply: the values that differ from the pack / the game become the player's values; the side whose switch is off keeps its saved values.</summary>
         static void AmmoCommit()
         {
             if (!_ammoFields) return;
+            bool acc = AmmoAccOn(), pow = AmmoPowOn();
             bool any = AmmoListDirty();
             foreach (var f in Fields) if (IsAmmo(f.Key) && !Same(Get(f), Saved(f))) { any = true; break; }
             if (!any) return;
@@ -108,6 +168,12 @@ namespace AlternativeWeaponsControl
                 var v = new[] { float.NaN, float.NaN, float.NaN, float.NaN };
                 for (int i = 0; i < 2; i++)
                 {
+                    if (i == 0 && !acc || i == 1 && !pow)
+                    {
+                        float u = AwcPlugin.AmmoUser(n, i);   // the hidden side: what was saved stays saved, the editors are not shown
+                        if (!float.IsNaN(u)) v[i] = u;
+                        continue;
+                    }
                     var f = AmmoField(n, i); if (f == null) continue;
                     float w; if (!TryNum(Get(f), out w)) continue;
                     float b = AwcPlugin.AmmoPack(n, i);
@@ -122,9 +188,11 @@ namespace AlternativeWeaponsControl
 
         static void AmmoSetAll(Func<string, int, float> value)
         {
+            bool acc = AmmoAccOn(), pow = AmmoPowOn();
             foreach (var n in _ammoRows)
                 for (int i = 0; i < 2; i++)
                 {
+                    if (i == 0 && !acc || i == 1 && !pow) continue;   // the hidden side is left as it is
                     float v = value(n, i); var f = AmmoField(n, i);
                     if (f != null && !float.IsNaN(v)) _work[f.Key] = Fmt(v);
                 }
@@ -141,6 +209,8 @@ namespace AlternativeWeaponsControl
             var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12f, 0f, 12f, 6f) };
             bar.Children.Add(Btn(Loc.T("ammo.resetAll"), () => AmmoSetAll((n, i) => GameValue(n, i))));
             bar.Children.Add(Btn(Loc.T("ammo.restorePack"), () => AmmoSetAll((n, i) => { float p = AwcPlugin.AmmoPack(n, i); return float.IsNaN(p) ? GameValue(n, i) : p; })));
+            bar.Children.Add(Btn(Loc.T("ammo.sortName") + AmmoSortMark("name"), () => AmmoSortClick("name")));
+            bar.Children.Add(Btn(Loc.T("ammo.sortPower") + AmmoSortMark("pow"), () => AmmoSortClick("pow")));
             _body.Children.Add(bar);
             _body.Children.Add(AmmoHeader());
             foreach (var n in _ammoRows.ToArray()) _body.Children.Add(AmmoRow(n));
@@ -192,6 +262,7 @@ namespace AlternativeWeaponsControl
                         _ammoRows.Add(nm); AmmoEnsureField(nm);
                         var g = AwcPlugin.AmmoGameValues(nm);
                         _work["Ammo/" + nm + "/0"] = Fmt(g.Cep); _work["Ammo/" + nm + "/1"] = Fmt(g.Power);
+                        AmmoSortRows();
                         _reshow = 1;
                     };
                     list.Children.Add(b);
@@ -205,14 +276,21 @@ namespace AlternativeWeaponsControl
             box.TextChanged += (o, e) => open();
         }
 
+        /// <summary>The columns of a row: the name always, then the Accuracy and the Power pairs only while their switches are on, then the tools.</summary>
         static Grid AmmoColumns()
         {
             var g = new Grid { Background = B(Color.FromArgb(0, 0, 0, 0)) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1f, GridUnitType.Star), MinWidth = 200f });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124f) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78f) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124f) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78f) });
+            if (AmmoAccOn())
+            {
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124f) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78f) });
+            }
+            if (AmmoPowOn())
+            {
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124f) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78f) });
+            }
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30f) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30f) });
             return g;
@@ -221,19 +299,17 @@ namespace AlternativeWeaponsControl
         static FrameworkElement AmmoHeader()
         {
             var g = AmmoColumns();
-            string[] t = { Loc.T("ammo.colName"), Loc.T("ammo.colCep"), "", Loc.T("ammo.colPower"), "", "", "" };
-            for (int c = 0; c < t.Length; c++)
-            {
-                if (t[c].Length == 0) continue;
-                var tb = Text(t[c], CDim, 11f); Grid.SetColumn(tb, c); if (c == 1 || c == 3) Grid.SetColumnSpan(tb, 2);
-                g.Children.Add(tb);
-            }
+            int c = 0;
+            var tn = Text(Loc.T("ammo.colName"), CDim, 11f); Grid.SetColumn(tn, c++); g.Children.Add(tn);
+            if (AmmoAccOn()) { var t = Text(Loc.T("ammo.colCep"), CDim, 11f); Grid.SetColumn(t, c); Grid.SetColumnSpan(t, 2); c += 2; g.Children.Add(t); }
+            if (AmmoPowOn()) { var t = Text(Loc.T("ammo.colPower"), CDim, 11f); Grid.SetColumn(t, c); Grid.SetColumnSpan(t, 2); c += 2; g.Children.Add(t); }
             return new Border { Child = g, Padding = new Thickness(12f, 4f, 6f, 2f) };
         }
 
         static FrameworkElement AmmoRow(string name)
         {
             var fc = AmmoField(name, 0); var fp = AmmoField(name, 1);
+            bool acc = AmmoAccOn(), pow = AmmoPowOn();   // the switch off: the side has no editor, its saved values stay
             var g = AmmoColumns();
             var outer = new Border { Child = g, Padding = new Thickness(12f, 3f, 6f, 3f), Background = B(Color.FromArgb(0, 0, 0, 0)) };
             var game = AwcPlugin.AmmoGameValues(name);
@@ -251,21 +327,29 @@ namespace AlternativeWeaponsControl
                 UpdateStatus(); UpdateTabDots();
             };
             _marks.Add(mark);
-            Action rc, rp;
-            var ec = NumberEditor(fc, mark, out rc); Grid.SetColumn(ec, 1); g.Children.Add(ec);
-            var gc = Text(AmmoHint(name, 0, game.Cep), CDim, 11f); gc.Margin = new Thickness(8f, 0f, 0f, 0f); Grid.SetColumn(gc, 2); g.Children.Add(gc);
-            var ep = NumberEditor(fp, mark, out rp); Grid.SetColumn(ep, 3); g.Children.Add(ep);
-            var gp = Text(AmmoHint(name, 1, game.Power), CDim, 11f); gp.Margin = new Thickness(8f, 0f, 0f, 0f); Grid.SetColumn(gp, 4); g.Children.Add(gp);
+            int c = 1;
+            Action rc = null, rp = null;
+            if (acc)
+            {
+                var ec = NumberEditor(fc, mark, out rc); Grid.SetColumn(ec, c++); g.Children.Add(ec);
+                var gc = Text(AmmoHint(name, 0, game.Cep), CDim, 11f); gc.Margin = new Thickness(8f, 0f, 0f, 0f); Grid.SetColumn(gc, c++); g.Children.Add(gc);
+            }
+            if (pow)
+            {
+                var ep = NumberEditor(fp, mark, out rp); Grid.SetColumn(ep, c++); g.Children.Add(ep);
+                var gp = Text(AmmoHint(name, 1, game.Power), CDim, 11f); gp.Margin = new Thickness(8f, 0f, 0f, 0f); Grid.SetColumn(gp, c++); g.Children.Add(gp);
+            }
 
             var rst = new Button { Content = "↺", Width = 24f, Height = 22f, Padding = new Thickness(0f), HorizontalAlignment = HorizontalAlignment.Right };
             try { ToolTipService.SetToolTip(rst, Loc.T("set.resetTip")); } catch { }
             rst.Click += (o, e) =>
             {
-                _work[fc.Key] = AmmoDefaultText(fc.Key);
-                _work[fp.Key] = AmmoDefaultText(fp.Key);
-                rc(); rp(); mark();
+                if (acc) _work[fc.Key] = AmmoDefaultText(fc.Key);
+                if (pow) _work[fp.Key] = AmmoDefaultText(fp.Key);
+                if (rc != null) rc(); if (rp != null) rp();
+                mark();
             };
-            Grid.SetColumn(rst, 5); g.Children.Add(rst);
+            Grid.SetColumn(rst, c++); g.Children.Add(rst);
 
             var del = new Button { Content = "✕", Width = 24f, Height = 22f, Padding = new Thickness(0f), HorizontalAlignment = HorizontalAlignment.Right };
             try { ToolTipService.SetToolTip(del, Loc.T("ammo.removeTip")); } catch { }
@@ -275,7 +359,7 @@ namespace AlternativeWeaponsControl
                 _work[fc.Key] = Fmt(GameValue(name, 0)); _work[fp.Key] = Fmt(GameValue(name, 1));   // a removed row is the game's own again
                 _reshow = 1;
             };
-            Grid.SetColumn(del, 6); g.Children.Add(del);
+            Grid.SetColumn(del, c); g.Children.Add(del);
 
             mark();
             outer.MouseEnter += (o, e) =>

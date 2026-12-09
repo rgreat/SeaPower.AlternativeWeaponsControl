@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -309,7 +310,24 @@ namespace AlternativeWeaponsControl
                 {
                     c = _miClassifyAmmo.Invoke(null, new[] { ap, unit });   // Nullable<WeaponClass>: boxed value or null
                 }
-                return c == null ? 0 : 1 << Convert.ToInt32(c);
+                return (c == null ? 0 : 1 << Convert.ToInt32(c)) | SecondaryClassBit(ap, unit);
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>Fire/DualRoleRulesPerTarget: the weapon class of a missile's SECOND role (AmmunitionParameters._secondaryTargetType: ASW = ASW missiles, ASuW = anti-ship
+        /// missiles, AAW = SAM / AAM) as a bit, when it differs from the class of its first role; 0 otherwise. The game's AutoEngageRules.ClassifyAmmo knows the first role only.</summary>
+        internal static int SecondaryClassBit(object ap, object unit)
+        {
+            try
+            {
+                var a = Active; if (a == null || !Enabled || a._dualRole == null || !a._dualRole.Value || ap == null) return 0;
+                if (R.S(R.F(ap, "_type")) != "Missile" || R.S(R.F(ap, "_guidanceType")) == "AntiRadiationHoming") return 0;
+                string sec = R.S(R.F(ap, "_secondaryTargetType")), pri = R.S(R.F(ap, "_targetType"));
+                if (string.IsNullOrEmpty(sec) || sec == pri) return 0;
+                string cls = sec == "ASW" ? "ASWMissiles" : sec == "ASuW" ? "ASM" : sec == "AAW" ? (unit != null && R.B(R.P(unit, "IsAirUnit")) ? "AAM" : "SAM") : null;
+                if (cls == null || _tAeClass == null) return 0;
+                return 1 << Convert.ToInt32(Enum.Parse(_tAeClass, cls));
             }
             catch { return 0; }
         }
@@ -543,10 +561,24 @@ namespace AlternativeWeaponsControl
 
         public sealed class UnitW
         {
-            public readonly Dictionary<int, int> Off = new Dictionary<int, int>();   // launcher index -> domains the player turned off
-            public readonly Dictionary<long, bool> Snap = new Dictionary<long, bool>();   // launcher index * 64 + domain -> the rules allowed it when last seen
+            // the player's chip overrides, per weapons status (0 Free, 1 Tight, 2 Hold): launcher index -> domains turned on / off over the game's rules (saved with the unit)
+            public readonly Dictionary<int, int>[] OvOn = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
+            public readonly Dictionary<int, int>[] OvOff = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
+            public int OvCount, OvOnCount, OvVersion;
+            public int PurgeKey = int.MinValue; public double PurgeAgain;   // automatic engagements checked against the rules: the status / overrides / rules seen, and one more check a second later
+            // the "on" overrides as the game's rule checks ask them (rebuilt when OvVersion or the launcher list changes): per status, ammunition -> domains, weapon class -> domains
+            public int OnSetVersion = -1;
+            public readonly Dictionary<string, int>[] OnAmmo = { new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>() };
+            public readonly int[][] OnCls = { new int[32], new int[32], new int[32] };
+            public readonly Dictionary<int, Launcher> ByIndex = new Dictionary<int, Launcher>();
             public bool SnapInit;
             public volatile bool RulesDirty = true;                                      // the unit's rule set raised PropertyChanged (the game's editor, a parent change, AllowByRules)
+            // memo of DocAllowed (beta): the answers of the game's rules for this unit, valid while the rules, the mod's layer and the launcher list stay the same
+            public readonly Dictionary<long, bool> DocMemo = new Dictionary<long, bool>();
+            public int DocFrame = -1, DocSig, DocOv = -2, DocVersion = 1;
+            public volatile int DocEpoch; public int DocSeenEpoch;                         // DocEpoch: the rule set raised PropertyChanged
+            public object DocRules, DocLs; public bool DocPlayer;
+            public int StFrame = -1; public string StVal;                                    // the unit's weapons status, read once per frame (WeaponStatusOf)
             public bool OldRules;                                                        // loaded from a save written by a mod version older than RulesFixedIn: its WeaponsTight surface rules are still to be corrected
             public object Hooked;                                                        // the rule set whose PropertyChanged is subscribed
             public List<int> EmconOff = new List<int>();                            // the radars (indices in _sensorSystems) Strict EMCON turned off: turned on again when it ends
@@ -581,8 +613,8 @@ namespace AlternativeWeaponsControl
             if (w.Cache == null)
             {
                 w.Cache = Launchers(unit);
-                w.IndexOf.Clear();
-                foreach (var l in w.Cache) w.IndexOf[l.Ws] = l.Index;
+                w.IndexOf.Clear(); w.ByIndex.Clear(); w.OnSetVersion = -1;
+                foreach (var l in w.Cache) { w.IndexOf[l.Ws] = l.Index; w.ByIndex[l.Index] = l; }
             }
             return w.Cache;
         }
@@ -639,22 +671,6 @@ namespace AlternativeWeaponsControl
             return ok;
         }
 
-        /// <summary>The player allows the pairs the doctrine switches forbid: the blocking items of the unit are set to Yes.</summary>
-        static void LegacyAllow(object unit, List<KeyValuePair<Launcher, int>> pairs)
-        {
-            var blockers = new List<int>();
-            foreach (var p in pairs) LegacyAllowed(unit, p.Key, p.Value, blockers);
-            foreach (var b in blockers)
-            {
-                if (ItemValue(unit, b)) continue;
-                var it = DoctrineItem(unit, b);
-                if (it == null) continue;
-                R.SetP(it, "IsSet", true);
-                R.SetP(it, "Value", true);
-                try { R.Call(it, "Refresh"); } catch { }
-            }
-        }
-
         /// <summary>Release game: "On Tight: engage hostile aircraft" of the doctrine (null when the unit has no such item).</summary>
         public static object TightAirItem(object unit) { return _legacy && R.Is(unit, _tVessel) ? R.P(R.P(unit, "TacticalDoctrine"), "ShipsOnWeaponsTightEngageHostileAircraft") : null; }
 
@@ -695,10 +711,59 @@ namespace AlternativeWeaponsControl
         static object RuleSet(object unit) { return R.P(R.P(unit, "TacticalDoctrine"), "AutoEngageRuleSet"); }
 
         /// <summary>Does the unit's rule set let the launcher engage the domain by itself (at Free: only a rule saying Never, or no rule, forbids)? Conditions of a rule count as allowed.</summary>
+        internal static int PerfDocHit, PerfDocMiss;   // debug trace (perf lines)
+
+        /// <summary>The answer of the game's rules (beta), remembered per unit: the check goes through the game's reflected methods for every ammunition x category x weapon class, and the tab asks
+        /// it for every chip several times each refresh. The memo is dropped when the rule set raises PropertyChanged, when its content (signature, looked at every 30 frames), the mod's
+        /// "On Tight" layer, the unit's player state or the launcher list change.</summary>
         static bool DocAllowed(object unit, Launcher l, int d, string status = "Free", bool nothingToEngage = true)
         {
             if (_legacy) return LegacyAllowed(unit, l, d, null);
-            if (!RulesAvailable || !R.B(R.P(unit, "IsPlayerObject"))) return true;
+            if (!RulesAvailable) return true;
+            UnitW w = W(unit);
+            int frame = UnityEngine.Time.frameCount;
+            if (w.DocFrame != frame || w.DocSeenEpoch != w.DocEpoch) DocMemoCheck(unit, w, frame);
+            long key = ((long)l.Index * 64 + d) * 8 + (status == "Free" ? 0 : status == "Hold" ? 1 : 2) * 2 + (nothingToEngage ? 1 : 0);
+            bool v;
+            if (w.DocMemo.TryGetValue(key, out v)) { PerfDocHit++; return v; }
+            PerfDocMiss++;
+            bool ok;
+            v = DocAllowedCompute(unit, l, d, status, nothingToEngage, out ok);
+            if (ok) w.DocMemo[key] = v;
+            return v;
+        }
+
+        static void DocMemoCheck(object unit, UnitW w, int frame)
+        {
+            bool changed = w.DocSeenEpoch != w.DocEpoch;
+            w.DocFrame = frame; w.DocSeenEpoch = w.DocEpoch;
+            try
+            {
+                bool player = R.B(R.P(unit, "IsPlayerObject"));
+                object rules = player ? R.P(RuleSet(unit), "ResolvedRules") : null;
+                int sig = 0;
+                if (rules is IList)
+                {
+                    var us = RuleSigs.GetOrCreateValue(unit);
+                    if (changed) us.Frame = -1000;   // told by the rule set itself: look at the content now
+                    if (frame - us.Frame >= 30 || frame < us.Frame) { us.Frame = frame; us.Sig = unchecked(RulesSignature((IList)rules)); }
+                    sig = us.Sig;
+                }
+                int ov = TightOverlay(unit);
+                object ls = CachedLaunchers(unit, w);
+                if (changed || player != w.DocPlayer || !ReferenceEquals(rules, w.DocRules) || sig != w.DocSig || ov != w.DocOv || !ReferenceEquals(ls, w.DocLs))
+                {
+                    w.DocMemo.Clear(); w.DocVersion++;
+                    w.DocPlayer = player; w.DocRules = rules; w.DocSig = sig; w.DocOv = ov; w.DocLs = ls;
+                }
+            }
+            catch (Exception e) { w.DocMemo.Clear(); w.DocVersion++; TraceLimited("docmemo", 60f, "rules memo: " + e.Message); }
+        }
+
+        static bool DocAllowedCompute(object unit, Launcher l, int d, string status, bool nothingToEngage, out bool ok)
+        {
+            ok = true;
+            if (!R.B(R.P(unit, "IsPlayerObject"))) return true;
             try
             {
                 var rules = R.P(RuleSet(unit), "ResolvedRules");
@@ -706,6 +771,7 @@ namespace AlternativeWeaponsControl
                 var dom = _miDomainOf.Invoke(null, new[] { unit });
                 int di = Array.IndexOf(Domains, d);
                 var aeOld = AeEnter(unit);   // the mod's layer over the rules (On Tight: engage hostile aircraft) answers for this unit too
+                bool ovOld = _ovSkip; _ovSkip = true;   // ... but not the player's chip overrides: this is the answer of the rules
                 try {
                 var free = Enum.Parse(_tWeaponStatus, status);   // (WeaponStatus: Tight = 0, Free = 1, Hold = 2)
                 bool engageable = false;
@@ -724,9 +790,9 @@ namespace AlternativeWeaponsControl
                         }
                 }
                 return engageable ? false : nothingToEngage;   // nothing the rules speak about: not blocked (and not forced either)
-                } finally { AeLeave(aeOld); }
+                } finally { AeLeave(aeOld); _ovSkip = ovOld; }
             }
-            catch (Exception e) { TraceLimited("docallowed", 60f, "auto-engage rules: " + e.Message); return true; }
+            catch (Exception e) { ok = false; TraceLimited("docallowed", 60f, "auto-engage rules: " + e.Message); return true; }
         }
 
         /// <summary>Do the Standing Orders force automatic use whatever the weapon status is (policy Always: it works even at Weapons Hold)?</summary>
@@ -757,36 +823,119 @@ namespace AlternativeWeaponsControl
             return sb.Length > 0 ? sb.ToString() : null;
         }
 
-        public enum Chip { None, On, Off, Order, Mixed, Forced }
+        /// <summary>A chip: what the game's rules say (inner dot) and what the unit does (ring) at the unit's current weapons status, and whether the player overrides it. A group's chip is the OR of its launchers'.</summary>
+        [Flags] public enum Chip { None = 0, RuleOn = 1, RuleOff = 2, On = 4, Off = 8, Ov = 16 }
 
+        /// <summary>The group has launchers of both kinds (inner or ring).</summary>
+        public static bool IsMixed(Chip st) { return (st & (Chip.RuleOn | Chip.RuleOff)) == (Chip.RuleOn | Chip.RuleOff) || (st & (Chip.On | Chip.Off)) == (Chip.On | Chip.Off); }
+
+        /// <summary>The weapons statuses in the order of the player's overrides: 0 Free, 1 Tight, 2 Hold.</summary>
+        public static readonly string[] StNames = { "Free", "Tight", "Hold" };
+        internal static int StIdx(string s) { return s == "Tight" ? 1 : s == "Hold" ? 2 : 0; }
+        internal static int CurSt(object unit) { return StIdx(WeaponStatusOf(unit)); }
+
+        /// <summary>The unit's weapons status ("Free" / "Tight" / "Hold"), read once per frame.</summary>
+        internal static string WeaponStatusOf(object unit)
+        {
+            var w = W(unit);
+            int f = UnityEngine.Time.frameCount;
+            if (w.StFrame != f) { w.StFrame = f; w.StVal = R.S(R.F(unit, "_weaponStatus")); }
+            return w.StVal;
+        }
+
+        /// <summary>Do the game's rules let the launcher engage the domain by itself at the status (0 Free, 1 Tight, 2 Hold)? Beta: the auto-engage rules (with the mod's "On Tight" layer,
+        /// without the player's chip overrides); release: the doctrine switches, and nothing at Weapons Hold (the game's AI does not engage by itself at Hold).</summary>
+        public static bool RulesAt(object unit, Launcher l, int d, int s)
+        {
+            if ((l.Domains & d) == 0) return false;
+            if (_legacy) return s != 2 && LegacyAllowed(unit, l, d, null);
+            if (!RulesAvailable) return s == 0;   // no rules found: the game's own fallback (only Free engages)
+            return DocAllowed(unit, l, d, StNames[s], s != 2);   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain is not forced)
+        }
+
+        /// <summary>The player's override of the pair at the status: 1 on, -1 off, 0 none.</summary>
+        static int Ov(UnitW w, int s, int idx, int d)
+        {
+            int m;
+            if (w.OvOn[s].TryGetValue(idx, out m) && (m & d) != 0) return 1;
+            if (w.OvOff[s].TryGetValue(idx, out m) && (m & d) != 0) return -1;
+            return 0;
+        }
+
+        static void SetMask(Dictionary<int, int> m, int idx, int d, bool set)
+        {
+            int v;
+            m.TryGetValue(idx, out v);
+            v = set ? v | d : v & ~d;
+            if (v == 0) m.Remove(idx); else m[idx] = v;
+        }
+
+        /// <summary>Sets the player's override of the pair at the status (1 on, -1 off, 0 none).</summary>
+        static void SetOv(UnitW w, int s, int idx, int d, int v)
+        {
+            SetMask(w.OvOn[s], idx, d, v > 0);
+            SetMask(w.OvOff[s], idx, d, v < 0);
+            int n = 0, on = 0;
+            for (int i = 0; i < 3; i++) { n += w.OvOn[i].Count + w.OvOff[i].Count; on += w.OvOn[i].Count; }
+            w.OvCount = n; w.OvOnCount = on; w.OvVersion++;
+        }
+
+        /// <summary>What the unit does with the pair at the status: the player's override, else the game's rules.</summary>
+        public static bool EffectiveAt(object unit, UnitW w, Launcher l, int d, int s)
+        {
+            if ((l.Domains & d) == 0) return false;
+            int o = Ov(w, s, l.Index, d);
+            return o != 0 ? o > 0 : RulesAt(unit, l, d, s);
+        }
+
+        /// <summary>The launchers the player turned off at the unit's current weapons status (launcher index -> domains).</summary>
+        internal static Dictionary<int, int> OffNow(object unit, UnitW w) { return w.OvOff[CurSt(unit)]; }
+
+        /// <summary>The player turned the pair off at the current weapons status (an override).</summary>
+        internal static bool PlayerOff(object unit, Launcher l, int d) { UnitW w; return UnitsW.TryGetValue(unit, out w) && w.OvCount > 0 && Ov(w, CurSt(unit), l.Index, d) < 0; }
+
+        /// <summary>The chip of one launcher against one domain at the unit's current weapons status.</summary>
         public static Chip State(object unit, Launcher l, int d)
         {
             if ((l.Domains & d) == 0) return Chip.None;
-            if (!DocAllowed(unit, l, d)) return Chip.Order;
-            int off;
-            if (W(unit).Off.TryGetValue(l.Index, out off) && (off & d) != 0) return Chip.Off;
-            return DocForced(unit, l, d) ? Chip.Forced : Chip.On;
+            var w = W(unit);
+            int s = CurSt(unit);
+            bool r = RulesAt(unit, l, d, s);
+            int o = Ov(w, s, l.Index, d);
+            bool e = o != 0 ? o > 0 : r;
+            return (r ? Chip.RuleOn : Chip.RuleOff) | (e ? Chip.On : Chip.Off) | (o != 0 ? Chip.Ov : Chip.None);
         }
 
-        static bool Effective(object unit, UnitW w, Launcher l, int d)
+        public static Chip StateShown(object unit, Launcher l, int d) { return State(unit, l, d); }
+
+        /// <summary>The player's overrides that say the same as the game's rules (the rules were changed since) are dropped: the chip follows the rules again.</summary>
+        static void NormalizeOv(object unit, UnitW w)
         {
-            if ((l.Domains & d) == 0) return false;
-            int off;
-            if (w.Off.TryGetValue(l.Index, out off) && (off & d) != 0) return false;
-            return DocAllowed(unit, l, d);
+            if (w.OvCount == 0) return;
+            var ls = CachedLaunchers(unit, w);
+            List<KeyValuePair<int, int>> drop = null;
+            for (int s = 0; s < 3; s++)
+                for (int k = 0; k < 2; k++)
+                {
+                    var m = k == 0 ? w.OvOn[s] : w.OvOff[s];
+                    foreach (var kv in m)
+                    {
+                        Launcher l;
+                        if (!w.ByIndex.TryGetValue(kv.Key, out l)) continue;
+                        foreach (var d in Domains)
+                        {
+                            if ((kv.Value & d) == 0) continue;
+                            if ((l.Domains & d) == 0 || RulesAt(unit, l, d, s) == (k == 0)) (drop ?? (drop = new List<KeyValuePair<int, int>>())).Add(new KeyValuePair<int, int>(s * 2 + k, kv.Key * 64 + d));
+                        }
+                    }
+                }
+            if (drop == null) return;
+            foreach (var p in drop) SetOv(w, p.Key / 2, p.Value / 64, p.Value % 64, 0);
+            Trace("chip overrides: " + UidName(unit) + " " + drop.Count + " dropped (the Standing Orders now say the same)");
         }
 
-        static void SetOff(UnitW w, int idx, int d, bool off)
-        {
-            int v;
-            w.Off.TryGetValue(idx, out v);
-            v = off ? v | d : v & ~d;
-            if (v == 0) w.Off.Remove(idx); else w.Off[idx] = v;
-        }
-
-        /// <summary>Standing Orders changed outside the tab (the game's rules editor, a parent doctrine, a loaded save): the switches whose permission
-        /// changed follow it again. The rule set tells itself when it changes (PropertyChanged: the editor edits the rules in place and raises
-        /// ResolvedRules), so the AI hooks only look at a flag; full = true (the tab's refresh) compares the permissions anyway.</summary>
+        /// <summary>The unit's rules changed (the game's rules editor, a parent doctrine, a loaded save) or the tab refreshes: the player's overrides that the rules now match are dropped.
+        /// The rule set tells itself when it changes (PropertyChanged), so the AI hooks only look at a flag; full = true (the tab's refresh) checks anyway.</summary>
         public static void SyncDoctrine(object unit, UnitW w, bool full = true)
         {
             if (_legacy) { w.RulesDirty = true; full = true; }   // the doctrine switches tell nothing when they change: compared every time (cheap)
@@ -796,279 +945,84 @@ namespace AlternativeWeaponsControl
             if (set != null && !ReferenceEquals(set, w.Hooked))
             {
                 var npc = set as System.ComponentModel.INotifyPropertyChanged;
-                if (npc != null) npc.PropertyChanged += (o, e) => { if (e.PropertyName == "ResolvedRules" || string.IsNullOrEmpty(e.PropertyName)) w.RulesDirty = true; };
+                if (npc != null) npc.PropertyChanged += (o, e) => { if (e.PropertyName == "ResolvedRules" || string.IsNullOrEmpty(e.PropertyName)) { w.RulesDirty = true; w.DocEpoch++; } };
                 w.Hooked = set; w.RulesDirty = true;
             }
             if (!full && w.SnapInit && !w.RulesDirty) return;
             w.RulesDirty = false;
-            var ls = CachedLaunchers(unit, w);
-            foreach (var l in ls)
-                foreach (var d in Domains)
-                {
-                    if ((l.Domains & d) == 0) continue;
-                    long k = (long)l.Index * 64 + d;
-                    bool v = DocAllowed(unit, l, d), was;
-                    if (w.SnapInit && w.Snap.TryGetValue(k, out was) && was != v && w.Off.Count > 0) SetOff(w, l.Index, d, false);
-                    w.Snap[k] = v;
-                }
+            if (w.OvCount > 0 && (!_legacy || full)) NormalizeOv(unit, w);
             w.SnapInit = true;
         }
 
-        /// <summary>The player allows automatic use for the launcher / domain pairs the rules forbid: one rule is put first in the unit's own rule set
-        /// (its domain, the weapon classes of the launchers, the target categories of the domains; policy WeaponsFree: only Free engages - Tight and Hold keep quiet, as the player expects from the status).</summary>
-        static void AllowByRules(object unit, List<KeyValuePair<Launcher, int>> pairs)
-        {
-            if (_legacy) { LegacyAllow(unit, pairs); return; }
-            if (!RulesAvailable || _tAePolicy == null) return;
-            var set = RuleSet(unit);
-            if (set == null) return;
-            var rules = R.P(set, "ResolvedRules");
-            var groups = new Dictionary<int, int>();       // weapon class mask -> category mask
-            foreach (var p in pairs)
-            {
-                if (DocAllowed(unit, p.Key, p.Value)) continue;
-                int cm = 0;
-                for (int i = 0; i < p.Key.Ammo.Count; i++) if ((p.Key.AmmoDom[i] & p.Value) != 0) cm |= p.Key.AmmoCls[i];
-                if (cm == 0) continue;
-                int cats = 0; foreach (var c in DomainCats[Array.IndexOf(Domains, p.Value)]) cats |= 1 << c;
-                int old; groups.TryGetValue(cm, out old); groups[cm] = old | cats;
-            }
-            if (groups.Count == 0) return;
-            if (!R.B(R.P(set, "IsSet"))) R.SetP(set, "IsSet", true);   // an own copy of the inherited rules
-            var own = R.P(set, "Rules") as IList;
-            if (own == null) return;
-            var dom = _miDomainOf.Invoke(null, new[] { unit });
-            foreach (var kv in groups)
-            {
-                var rule = Activator.CreateInstance(_tAeRule);
-                R.SetF(rule, "DomainMask", 1 << Convert.ToInt32(dom));
-                R.SetF(rule, "WeaponMask", kv.Key);
-                R.SetF(rule, "TargetMask", kv.Value);
-                R.SetF(rule, "Policy", Enum.ToObject(_tAePolicy, 1));   // WeaponsFree (AutoEngagePolicy.Allows: Free only; WeaponsTight would also fire on Tight)
-                own.Insert(0, rule);
-            }
-            try { R.Call(set, "NotifyRulesChanged"); } catch { }
-        }
-
-        /// <summary>The player turns automatic use on (true) or off for these launcher / domain pairs (one chip, or a group's).</summary>
-        public static void Switch(object unit, List<KeyValuePair<Launcher, int>> pairs, bool on)
-        {
-            var w = W(unit);
-            var ls = CachedLaunchers(unit, w);
-            SyncDoctrine(unit, w);
-            if (on)
-            {
-                var before = new Dictionary<long, bool>();
-                foreach (var l in ls) foreach (var d in Domains) if ((l.Domains & d) != 0) before[(long)l.Index * 64 + d] = Effective(unit, w, l, d);
-                AllowByRules(unit, pairs);
-                var mine = new HashSet<long>();
-                foreach (var p in pairs) { mine.Add((long)p.Key.Index * 64 + p.Value); SetOff(w, p.Key.Index, p.Value, false); }
-                // what the changed orders turned on besides these pairs stays off
-                foreach (var l in ls)
-                    foreach (var d in Domains)
-                    {
-                        long k = (long)l.Index * 64 + d;
-                        bool was;
-                        if ((l.Domains & d) == 0 || mine.Contains(k) || !before.TryGetValue(k, out was) || was) continue;
-                        if (Effective(unit, w, l, d)) SetOff(w, l.Index, d, true);
-                    }
-            }
-            else
-            {
-                // off: only the player's switch (grey) - the Standing Orders stay as they are
-                foreach (var p in pairs) SetOff(w, p.Key.Index, p.Value, true);
-            }
-            w.SnapInit = false; SyncDoctrine(unit, w);
-        }
-
-        /// <summary>The third mode of a switch: "by the Standing Orders". The allowing rules that cover the pairs are taken out of the unit's own rule set (the ones this tab put there
-        /// with AllowByRules, or the player's own), the player's Off is cleared, so the pairs follow the doctrine again (the ones it forbids show "off by Standing Orders").
-        /// False (nothing changed) when no own rule covers the pairs or the doctrine would still allow them: the switch then goes on as before.</summary>
-        static bool ToOrders(object unit, List<KeyValuePair<Launcher, int>> pairs)
-        {
-            if (!RulesAvailable || _tAePolicy == null) return false;
-            try
-            {
-                var set = RuleSet(unit);
-                if (set == null || !R.B(R.P(set, "IsSet"))) return false;
-                var own = R.P(set, "Rules") as IList;
-                if (own == null || own.Count == 0) return false;
-                var w = W(unit); var ls = CachedLaunchers(unit, w);
-                SyncDoctrine(unit, w);
-                int dom = Convert.ToInt32(_miDomainOf.Invoke(null, new[] { unit }));
-                var before = new Dictionary<long, bool>();
-                foreach (var l in ls) foreach (var d in Domains) if ((l.Domains & d) != 0) before[(long)l.Index * 64 + d] = Effective(unit, w, l, d);
-                var removed = new List<KeyValuePair<int, object>>();
-                for (int i = own.Count - 1; i >= 0; i--)
-                {
-                    var rule = own[i];
-                    int pol = Convert.ToInt32(R.F(rule, "Policy"));
-                    if (pol == 0 || pol == 3) continue;   // Never forbids and Always forces (the chip shows it as "forced"): neither is taken out, the switch just goes back to it
-                    if ((Convert.ToInt32(R.F(rule, "DomainMask")) & (1 << dom)) == 0) continue;
-                    int wm = Convert.ToInt32(R.F(rule, "WeaponMask")), tm = Convert.ToInt32(R.F(rule, "TargetMask"));
-                    bool covers = false;
-                    foreach (var p in pairs)
-                    {
-                        int cm = 0;
-                        for (int a = 0; a < p.Key.Ammo.Count; a++) if ((p.Key.AmmoDom[a] & p.Value) != 0) cm |= p.Key.AmmoCls[a];
-                        int cats = 0; foreach (var c in DomainCats[Array.IndexOf(Domains, p.Value)]) cats |= 1 << c;
-                        if ((wm & cm) != 0 && (tm & cats) != 0) { covers = true; break; }
-                    }
-                    if (!covers) continue;
-                    removed.Insert(0, new KeyValuePair<int, object>(i, rule)); own.RemoveAt(i);
-                }
-                if (removed.Count == 0) return false;
-                try { R.Call(set, "NotifyRulesChanged"); } catch { }
-                bool forbidden = false;
-                foreach (var p in pairs) if (!DocAllowed(unit, p.Key, p.Value)) forbidden = true;
-                if (!forbidden)
-                {
-                    foreach (var kv in removed) own.Insert(kv.Key, kv.Value);   // the doctrine allows them anyway: nothing to go back to
-                    try { R.Call(set, "NotifyRulesChanged"); } catch { }
-                    return false;
-                }
-                var mine = new HashSet<long>();
-                foreach (var p in pairs) { mine.Add((long)p.Key.Index * 64 + p.Value); SetOff(w, p.Key.Index, p.Value, false); }
-                // what the removed rules switched off besides these pairs stays on (a narrow rule for it)
-                var keep = new List<KeyValuePair<Launcher, int>>();
-                foreach (var l in ls)
-                    foreach (var d in Domains)
-                    {
-                        long k = (long)l.Index * 64 + d; bool was;
-                        if ((l.Domains & d) == 0 || mine.Contains(k) || !before.TryGetValue(k, out was) || !was) continue;
-                        if (!Effective(unit, w, l, d) && !DocAllowed(unit, l, d)) keep.Add(new KeyValuePair<Launcher, int>(l, d));
-                    }
-                if (keep.Count > 0) AllowByRules(unit, keep);
-                w.SnapInit = false; SyncDoctrine(unit, w);
-                return true;
-            }
-            catch (Exception e) { Trace("to standing orders: " + e.Message); return false; }
-        }
-
-        /// <summary>One click on a switch: on -> off -> by the Standing Orders (when they can be returned to) -> on.</summary>
+        /// <summary>Click on a chip (one launcher, a group's or a section's): at the unit's current weapons status the pairs are switched on, or off when any of them is on now;
+        /// where that is what the game's rules say anyway there is no override, otherwise it is the player's override for this status only.</summary>
         public static void Cycle(object unit, List<KeyValuePair<Launcher, int>> pairs)
         {
-            bool anyOn = false, anyOff = false;
-            foreach (var p in pairs) { var s = State(unit, p.Key, p.Value); if (s == Chip.On || s == Chip.Forced) anyOn = true; else if (s == Chip.Off) anyOff = true; }
-            if (anyOn) { Switch(unit, pairs, false); return; }
-            if (anyOff && ToOrders(unit, pairs)) return;
-            Switch(unit, pairs, true);
+            if (pairs == null || pairs.Count == 0) return;
+            var w = W(unit);
+            int s = CurSt(unit);
+            SyncDoctrine(unit, w);
+            bool anyOn = false;
+            foreach (var p in pairs) if (EffectiveAt(unit, w, p.Key, p.Value, s)) { anyOn = true; break; }
+            bool want = !anyOn;
+            int n = 0;
+            foreach (var p in pairs)
+            {
+                if (want && _legacy && s == 2) continue;   // the release game's AI never engages by itself at Weapons Hold: an "on" there could not work
+                bool r = RulesAt(unit, p.Key, p.Value, s);
+                SetOv(w, s, p.Key.Index, p.Value, want == r ? 0 : want ? 1 : -1);
+                n++;
+            }
+            var which = new System.Text.StringBuilder();
+            foreach (var p in pairs) which.Append(which.Length > 0 ? ", " : "").Append(WpnTag(p.Key.Name)).Append(" #").Append(p.Key.Index).Append(string.IsNullOrEmpty(p.Key.Loc) ? "" : " (" + p.Key.Loc + ")").Append(" dom ").Append(p.Value);
+            Trace("chip click: " + UidName(unit) + " " + n + " chip(s) " + (want ? "on" : "off") + " at Weapons " + StNames[s] + ", overrides " + w.OvCount + ": " + which);
         }
 
-        /// <summary>Right click on a chip: back to the default for these pairs - the player's own Off is cleared and the unit's own rules that cover them and are not in the
-        /// Standing Orders above (Formation / Global) are taken out; when the unit's list is then the same as the one above, its Override goes off. The other launchers keep what they
-        /// did (a narrow rule / the player's Off, as the click does). Release game: only the player's Off (its doctrine switches are shared).</summary>
+        /// <summary>Right click on a chip: the player's overrides of these pairs at the unit's current weapons status are dropped (back to the game's rules).</summary>
         public static void ResetToDefault(object unit, List<KeyValuePair<Launcher, int>> pairs)
         {
             if (pairs == null || pairs.Count == 0) return;
-            var w = W(unit); var ls = CachedLaunchers(unit, w);
-            SyncDoctrine(unit, w);
-            var before = new Dictionary<long, bool>();
-            foreach (var l in ls) foreach (var d in Domains) if ((l.Domains & d) != 0) before[(long)l.Index * 64 + d] = Effective(unit, w, l, d);
-            var mine = new HashSet<long>();
-            foreach (var p in pairs) { mine.Add((long)p.Key.Index * 64 + p.Value); SetOff(w, p.Key.Index, p.Value, false); }
-            int removed = 0; bool overrideOff = false;
-            if (!_legacy && RulesAvailable)
-            {
-                try
-                {
-                    var set = RuleSet(unit);
-                    var parent = set == null ? null : R.P(set, "ParentSetting");
-                    var own = set == null ? null : R.P(set, "Rules") as IList;
-                    if (set != null && R.B(R.P(set, "IsSet")) && own != null)
-                    {
-                        var above = parent == null ? null : R.P(parent, "ResolvedRules") as IEnumerable;
-                        var aboveSer = new List<string>();
-                        if (above != null) foreach (var r in above) aboveSer.Add(RuleKey(r));
-                        var pool = new List<string>(aboveSer);
-                        int dom = Convert.ToInt32(_miDomainOf.Invoke(null, new[] { unit }));
-                        for (int i = own.Count - 1; i >= 0; i--)
-                        {
-                            var rule = own[i];
-                            if (!RuleTouches(rule, dom, pairs)) continue;   // the whole rule goes, also when only a part of it is about these weapons
-                            string k = RuleKey(rule);
-                            if (parent != null && pool.Remove(k)) continue;   // a copy of a rule above: it stays
-                            own.RemoveAt(i); removed++;
-                        }
-                        if (parent != null && own.Count == aboveSer.Count)
-                        {
-                            bool same = true;
-                            for (int i = 0; i < own.Count && same; i++) same = RuleKey(own[i]) == aboveSer[i];
-                            if (same) { R.SetP(set, "IsSet", false); overrideOff = true; }   // nothing of its own left: it follows the Standing Orders above again
-                        }
-                        if (removed > 0 && !overrideOff) { try { R.Call(set, "NotifyRulesChanged"); } catch { } }
-                    }
-                }
-                catch (Exception e) { Trace("reset to default: " + e.Message); }
-            }
-            // the other launchers keep what they did
-            var keep = new List<KeyValuePair<Launcher, int>>();
-            foreach (var l in ls)
-                foreach (var d in Domains)
-                {
-                    long k = (long)l.Index * 64 + d; bool was;
-                    if ((l.Domains & d) == 0 || mine.Contains(k) || !before.TryGetValue(k, out was)) continue;
-                    bool now = Effective(unit, w, l, d);
-                    if (was && !now) keep.Add(new KeyValuePair<Launcher, int>(l, d));
-                    else if (!was && now) SetOff(w, l.Index, d, true);
-                }
-            if (keep.Count > 0) AllowByRules(unit, keep);
-            w.SnapInit = false; SyncDoctrine(unit, w);
-            Trace("reset to default: " + R.S(R.Call(unit, "getUIDAndName")) + " " + pairs.Count + " chip(s), " + removed + " own rule(s) out" + (overrideOff ? ", Override off" : "") + (keep.Count > 0 ? ", kept " + keep.Count : ""));
+            UnitW w;
+            if (!UnitsW.TryGetValue(unit, out w) || w.OvCount == 0) return;
+            int s = CurSt(unit), n = 0;
+            foreach (var p in pairs) if (Ov(w, s, p.Key.Index, p.Value) != 0) { SetOv(w, s, p.Key.Index, p.Value, 0); n++; }
+            Trace("chip reset: " + UidName(unit) + " " + n + " override(s) dropped at Weapons " + StNames[s]);
         }
+        /// <summary>The status word of the game ("Free" / "Tight" / "Hold" as the mod's texts give it).</summary>
+        static string StWord(int s) { return Loc.T("status." + StNames[s].ToLowerInvariant()); }
 
-        /// <summary>Does the rule speak about any of these launcher / domain pairs: the shooter domain and a target category of the domain, and a weapon class of the pair's
-        /// ammunition, or the ammunition itself named (included or excluded) - any part of it.</summary>
-        static bool RuleTouches(object rule, int dom, List<KeyValuePair<Launcher, int>> pairs)
-        {
-            if ((Convert.ToInt32(R.F(rule, "DomainMask")) & (1 << dom)) == 0) return false;
-            int wm = Convert.ToInt32(R.F(rule, "WeaponMask")), tm = Convert.ToInt32(R.F(rule, "TargetMask"));
-            var inc = R.F(rule, "IncludeAmmo") as ICollection<string>; var exc = R.F(rule, "ExcludeAmmo") as ICollection<string>;
-            foreach (var p in pairs)
-            {
-                int cats = 0; foreach (var c in DomainCats[Array.IndexOf(Domains, p.Value)]) cats |= 1 << c;
-                if ((tm & cats) == 0) continue;
-                for (int a = 0; a < p.Key.Ammo.Count; a++)
-                {
-                    if ((p.Key.AmmoDom[a] & p.Value) == 0) continue;
-                    if ((wm & p.Key.AmmoCls[a]) != 0) return true;
-                    if (inc != null && inc.Contains(p.Key.Ammo[a]) || exc != null && exc.Contains(p.Key.Ammo[a])) return true;
-                }
-            }
-            return false;
-        }
-
-        static string RuleKey(object rule)
-        {
-            try { var s = R.Call(rule, "Serialize") as string; if (s != null) return s; } catch { }
-            return R.F(rule, "Policy") + "|" + R.F(rule, "DomainMask") + "|" + R.F(rule, "WeaponMask") + "|" + R.F(rule, "TargetMask");
-        }
-
-        /// <summary>Tooltip text of a chip.</summary>
+        /// <summary>Tooltip text of a chip: what the unit does at its current weapons status, what the game's rules say (and which rules), the player's override, what a click does.</summary>
         public static string ChipTip(object unit, Launcher l, int d, string whom = null)
         {
             int di = Array.IndexOf(Domains, d);
+            var w = W(unit);
+            int s = CurSt(unit);
             var st = State(unit, l, d);
             if (whom == null) whom = Loc.T("chip.thisLauncher");
-            if (st == Chip.Forced) return Loc.F("chip.forced", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
-            if (st == Chip.On) return Loc.F("chip.on", Loc.T("dom." + di), Loc.T("domLong." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
-            if (st == Chip.Off) return Loc.F("chip.off", Loc.T("dom." + di), whom) + Loc.T("chip.rmb") + RulesNote(unit, l, d);
-            var sb = new StringBuilder(Loc.F("chip.order", Loc.T("dom." + di)));
+            bool on = (st & Chip.On) != 0, rules = (st & Chip.RuleOn) != 0, ov = (st & Chip.Ov) != 0;
+            var sb = new StringBuilder(Loc.F("chip2.head", Loc.T("dom." + di), Loc.T("domLong." + di), whom, StWord(s), Loc.T(on ? "chip2.auto" : "chip2.off")));
+            sb.Append('\n').Append(Loc.F("chip2.rules", Loc.T(rules ? "chip2.allow" : "chip2.forbid")));
             if (_legacy)
             {
-                var b = new List<int>();
-                LegacyAllowed(unit, l, d, b);
-                for (int i = 0; i < b.Count; i++) sb.Append(i > 0 ? ", " : "").Append(Loc.F("chip.orderItem", ItemLabels[b[i]]));
+                if (!rules && s == 2) sb.Append(' ').Append(Loc.T("chip2.legacyHold"));
+                else if (!rules)
+                {
+                    var b = new List<int>();
+                    LegacyAllowed(unit, l, d, b);
+                    for (int i = 0; i < b.Count; i++) sb.Append(i > 0 ? ", " : " - ").Append(Loc.F("chip.orderItem", ItemLabels[b[i]]));
+                }
             }
-            else sb.Append(Loc.T("chip.orderNo")).Append(RuleRefs(unit, l, d, false));
-            sb.Append(Loc.F("chip.orderEnd", whom)).Append(Loc.T("chip.rmb"));
+            else if (RulesAvailable) sb.Append(rules ? (s == 2 ? RuleRefs(unit, l, d, true) : "") : RuleRefs(unit, l, d, false));
+            if (ov) sb.Append('\n').Append(Loc.F("chip2.ov", StWord(s)));
+            sb.Append('\n').Append(_legacy && s == 2 && !on ? Loc.T("chip2.legacyNoOn") : Loc.F(on ? "chip2.clickOff" : "chip2.clickOn", StWord(s)));
+            if (ov) sb.Append('\n').Append(Loc.T("chip2.rmb"));
             if (!_legacy) sb.Append(RulesNote(unit, l, d));
             return sb.ToString();
         }
 
         // ------------------------------------------------------------------ the mission save
 
-        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", TightAirKey = "AlternativeWeaponsControl_TightHostileAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
+        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", OvKey = "AlternativeWeaponsControl_ChipOverrides", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", TightAirKey = "AlternativeWeaponsControl_TightHostileAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
 
         static void UnitSavePostfix(object __instance, object ini, string sectionName)
         {
@@ -1083,11 +1037,20 @@ namespace AlternativeWeaponsControl
                 if (UnitsW.TryGetValue(__instance, out w) && w.MaxTurns && w.TurnsPrev != null) R.Call(ini, "writeValue", sectionName, MaxTurnsKey, string.Join(",", Array.ConvertAll(w.TurnsPrev, x => x.ToString())));
                 if (UnitsW.TryGetValue(__instance, out w) && w.TurnsLevel != 2) R.Call(ini, "writeValue", sectionName, MaxTurnsLevelKey, w.TurnsLevel.ToString());
                 if (UnitsW.TryGetValue(__instance, out w) && w.StrictEmcon && w.EmconOff.Count > 0) R.Call(ini, "writeValue", sectionName, EmconOffKey, string.Join(",", w.EmconOff.ConvertAll(x => x.ToString()).ToArray()));
-                if (UnitsW.TryGetValue(__instance, out w) && w.Off.Count > 0)
+                if (UnitsW.TryGetValue(__instance, out w) && w.OvCount > 0)
                 {
+                    // status:launcher:domains on:domains off
                     var sb = new StringBuilder();
-                    foreach (var kv in w.Off) sb.Append(sb.Length > 0 ? "," : "").Append(kv.Key).Append(':').Append(kv.Value);
-                    R.Call(ini, "writeValue", sectionName, SaveKey, sb.ToString());
+                    for (int st = 0; st < 3; st++)
+                    {
+                        var idx = new SortedSet<int>(w.OvOn[st].Keys); idx.UnionWith(w.OvOff[st].Keys);
+                        foreach (var i in idx)
+                        {
+                            int on, off; w.OvOn[st].TryGetValue(i, out on); w.OvOff[st].TryGetValue(i, out off);
+                            sb.Append(sb.Length > 0 ? "," : "").Append(st).Append(':').Append(i).Append(':').Append(on).Append(':').Append(off);
+                        }
+                    }
+                    R.Call(ini, "writeValue", sectionName, OvKey, sb.ToString());
                 }
             }
             catch (Exception e) { Trace("weapons save: " + e.Message); }
@@ -1109,20 +1072,40 @@ namespace AlternativeWeaponsControl
                   if (pp != null && pp.Length == 4 && int.TryParse(pp[0], out t0) && int.TryParse(pp[1], out t1) && int.TryParse(pp[2], out t2) && int.TryParse(pp[3], out t3)) { var uw = W(__instance); uw.MaxTurns = true; _maxTurnsAny = true; uw.TurnsPrev = new[] { t0, t1, t2, t3 }; } }
                 { var ml = R.Call(ini, "readValue", sectionName, MaxTurnsLevelKey, "", false) as string; int lv; if (int.TryParse(ml, out lv) && lv >= 0 && lv <= 3) W(__instance).TurnsLevel = lv; }
                 { var fa = R.Call(ini, "readValue", sectionName, FreeAirKey, "", false) as string; if (fa == "1" || fa == "0") W(__instance).FreeAirSet = fa == "1" ? 1 : 0; }
-                { var ta = R.Call(ini, "readValue", sectionName, TightAirKey, "", false) as string; if (ta == "1" || ta == "0") W(__instance).TightAirSet = ta == "1" ? 1 : 0; }
+                { var ta = R.Call(ini, "readValue", sectionName, TightAirKey, "", false) as string; if (ta == "1" || ta == "0") { var wl = W(__instance); wl.TightAirSet = ta == "1" ? 1 : 0; wl.DocFrame = -1; } }
                 if ((R.Call(ini, "readValue", sectionName, EmconKey, "", false) as string) == "1") { var uw = W(__instance); uw.StrictEmcon = true; _trimAny = true; var rs = R.Call(ini, "readValue", sectionName, EmconOffKey, "", false) as string; if (!string.IsNullOrEmpty(rs)) foreach (var part in rs.Split(',')) { int ix; if (int.TryParse(part, out ix)) uw.EmconOff.Add(ix); } }
-                var s = R.Call(ini, "readValue", sectionName, SaveKey, "", false) as string;
-                if (string.IsNullOrEmpty(s)) return;
                 var w = W(__instance);
-                w.Off.Clear();
-                foreach (var part in s.Split(','))
+                for (int st = 0; st < 3; st++) { w.OvOn[st].Clear(); w.OvOff[st].Clear(); }
+                var s = R.Call(ini, "readValue", sectionName, OvKey, "", false) as string;
+                if (!string.IsNullOrEmpty(s))
                 {
-                    var kv = part.Split(':');
-                    int i, m;
-                    if (kv.Length == 2 && int.TryParse(kv[0], out i) && int.TryParse(kv[1], out m) && m != 0) w.Off[i] = m & DAll;
+                    foreach (var part in s.Split(','))
+                    {
+                        var kv = part.Split(':');
+                        int st, i, on, off;
+                        if (kv.Length != 4 || !int.TryParse(kv[0], out st) || st < 0 || st > 2 || !int.TryParse(kv[1], out i) || !int.TryParse(kv[2], out on) || !int.TryParse(kv[3], out off)) continue;
+                        on &= DAll; off &= DAll & ~on;
+                        if (on != 0) w.OvOn[st][i] = on;
+                        if (off != 0) w.OvOff[st][i] = off;
+                    }
                 }
+                else
+                {
+                    // a save of an older version: its switches were "off by the player" at every weapons status
+                    s = R.Call(ini, "readValue", sectionName, SaveKey, "", false) as string;
+                    if (!string.IsNullOrEmpty(s))
+                        foreach (var part in s.Split(','))
+                        {
+                            var kv = part.Split(':');
+                            int i, m;
+                            if (kv.Length == 2 && int.TryParse(kv[0], out i) && int.TryParse(kv[1], out m) && (m & DAll) != 0) for (int st = 0; st < 3; st++) w.OvOff[st][i] = m & DAll;
+                        }
+                }
+                int n = 0, non = 0;
+                for (int st = 0; st < 3; st++) { n += w.OvOn[st].Count + w.OvOff[st].Count; non += w.OvOn[st].Count; }
+                w.OvCount = n; w.OvOnCount = non; w.OvVersion++;
                 w.SnapInit = false;
-                if ((object)Active != null) Active.Verbose("weapons: " + w.Off.Count + " launcher switch(es) loaded for " + R.S(R.Call(__instance, "getUIDAndName")));
+                if (n > 0 && (object)Active != null) Active.Verbose("weapons: " + n + " chip override(s) loaded for " + UidName(__instance));
             }
             catch (Exception e) { Trace("weapons load: " + e.Message); }
         }

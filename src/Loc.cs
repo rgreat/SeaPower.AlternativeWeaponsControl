@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -49,6 +50,7 @@ namespace AlternativeWeaponsControl
             D("tab.dragOrder", "Drag to change the order of the groups");
             D("tab.fireTip", "Click: pick the target on the map. Arrow: salvo and launch options.");
             D("tab.autoAgainst", "Automatic use against {0}");
+            D("tab.domClickTip", "Click: every weapon of the unit against these targets at once, on (off when any of them is on) at the current weapons status. Right click: all of them back to the Standing Orders.");
             D("tab.contentError", "The weapons could not be shown for the selected unit.");
             D("tab.gearTip", "Alternative Weapons Control settings");
             D("dom.0", "AIR"); D("dom.1", "MSL"); D("dom.2", "SUR"); D("dom.3", "SUB"); D("dom.4", "LND");
@@ -65,7 +67,7 @@ namespace AlternativeWeaponsControl
             D("cat.ready", "ready"); D("cat.engaging", "engaging"); D("cat.reload", "reload"); D("cat.damaged", "damaged");
             D("cat.off", "off"); D("cat.waiting", "waiting"); D("cat.sensorsOff", "sensors off"); D("cat.sensorBad", "sensor inoperable");
             D("st.queued", "Queued"); D("st.waitFcr", "Waiting for FCR channel"); D("st.reloading", "Reloading: {0}");
-            D("st.localControl", "Local control"); D("st.railsEmpty", "Rails empty"); D("st.empty", "Empty"); D("st.sensorsLost", "Sensor inoperable"); D("st.assessing", "Assessing {0}%"); D("st.waitSensor", "Waiting for sensor"); D("st.loading", "Loading rails"); D("st.unloading", "Unloading rails"); D("st.unloadPause", "Unloading: {0}");
+            D("st.localControl", "Local control"); D("st.railsEmpty", "Rails empty"); D("st.empty", "Empty"); D("st.sensorsLost", "Sensor inoperable"); D("st.assessing", "Assessing {0}%"); D("st.waitSensor", "Waiting for sensor"); D("st.tooClose", "Target too close"); D("tip.tooClose", "Nearest target allowed by the Standing Orders: {0} nm; minimum launch range: {1} nm. No launch at it; the ship does not open the range by itself."); D("st.loading", "Loading rails"); D("st.unloading", "Unloading rails"); D("st.unloadPause", "Unloading: {0}");
             D("target.track", "Track {0} ({1})"); D("target.unknown", "unknown"); D("pointfire.log", "Engage position {0} with {1}, roger out.");
             // ---- buttons and tips
             D("btn.fire", "Fire");
@@ -91,7 +93,7 @@ namespace AlternativeWeaponsControl
             D("tip.refDirector", "Reference of the director");
             D("tip.switchesGroup", "{0}\n(switches the whole group)");
             D("tip.switchesSection", "{0}\n(this target type on all the group's launchers - also for their other ammunition of it)");
-            D("tip.reloadCurrent", "{0}\n(the game reloads the ammunition the launcher holds ready)");
+            D("tip.reloadCurrent", "{0}\n(reloads the ammunition the launcher holds ready)");
             // ---- SAM readiness button
             D("sam.away", "Missiles away. Click: load the missiles onto the rails");
             D("sam.loading", "Loading the missiles onto the rails... Click: cancel");
@@ -127,11 +129,23 @@ namespace AlternativeWeaponsControl
             // ---- chip tips
             D("chip.thisLauncher", "this launcher");
             D("chip.allOf", "all {0} {1}");
-            D("chip.on", "{0}: automatic against {1}.\nClick: off for {2}.");
-            D("chip.forced", "{0}: automatic against {1} - forced by the Standing Orders (Always: also at Weapons Hold).\nClick: off for {2}.");
-            D("chip.off", "{0}: off for {1}.\nClick: back to the Standing Orders (or automatic when they have no rule to take out).");
-            D("chip.order", "{0}: off by Standing Orders - ");
-            D("chip.orderNo", "the auto-engage rules say Never");
+            D("chip2.head", "{0} ({1}), {2}, at Weapons {3}: {4}.");
+            D("chip2.auto", "automatic fire");
+            D("chip2.off", "no automatic fire");
+            D("chip2.rules", "Standing Orders: {0}");
+            D("chip2.allow", "allow it");
+            D("chip2.forbid", "do not allow it");
+            D("chip2.legacyHold", "(at Weapons Hold the crew never fires by itself)");
+            D("chip2.ov", "Your override for Weapons {0} (differs from the Standing Orders).");
+            D("chip2.clickOn", "Click: automatic fire on at Weapons {0}.");
+            D("chip2.clickOff", "Click: automatic fire off at Weapons {0}.");
+            D("chip2.legacyNoOn", "At Weapons Hold the release game cannot fire by itself: turn it on at Free or Tight.");
+            D("chip2.rmb", "Right click: back to the Standing Orders.");
+            D("chip2.mixed", "{0} ({1}), at Weapons {2}: the launchers differ:");
+            D("chip2.rulesYes", "orders: yes");
+            D("chip2.rulesNo", "orders: no");
+            D("chip2.yours", "your override");
+            D("chip2.clickGroup", "Click: all off when any fires automatically, otherwise all on (at the current weapons status).");
             D("chip.orderItem", "{0}: No");
             D("tab.onTight", "On Tight: engage hostile aircraft");
             D("tab.onTightTip", "Ships on Weapons Tight also engage hostile aircraft and helicopters.\nThe mod's own switch on top of the Standing Orders rules: the rules themselves are not changed. Click: set it on this ship; right click: back to the option (Settings, Fire).");
@@ -146,15 +160,12 @@ namespace AlternativeWeaponsControl
             D("tab.turnsLvl2", "Optimal: minimum speed {0} kt");
             D("tab.turnsLvl3", "High: minimum speed {0} kt");
             D("tab.turnsLvlTip", "Minimum speed for the extra maneuverability out of combat. Under it the aircraft turns only as the game's Max rate mode does (no speed loss).");
-            D("chip.orderEnd", ".\nClick: allow for {0} (a rule allowing it is added to the unit's Standing Orders, the other launchers it covers turn off).");
-            D("chip.mixed", "{0}: mixed - ");
-            D("chip.mixedAuto", "automatic"); D("chip.mixedForced", "forced by Standing Orders"); D("chip.mixedOff", "off"); D("chip.mixedOrder", "off by Standing Orders");
-            D("chip.mixedEnd", ".\nClick: the same for all."); D("chip.rmb", "\nRight click: back to the default."); D("tip.offline", "{0}: the system cannot be controlled."); D("st.searchLost", "Search sensor inoperable: {0}");
+
+
+            D("tip.offline", "{0}: the system cannot be controlled."); D("st.searchLost", "Search sensor inoperable: {0}");
             D("chip.rules", "Standing Orders rules applied:"); D("chip.rulesNone", "no rule covers some of the weapons: {0}"); D("chip.rulesMore", "... and {0} more");
                                     D("so.title", "Standing Orders"); D("so.weapons", "WEAPONS"); D("so.none", "No weapons to show.");
             D("so.scope.0", "Taskforce"); D("so.scope.1", "Formation"); D("so.scope.2", "Unit");
-            D("so.preset.0", "Passive"); D("so.preset.1", "Defensive"); D("so.preset.2", "Aggressive");
-            D("so.presetTip.0", "{0} against everything: nothing fires by itself."); D("so.presetTip.1", "{2} against aircraft, {1} against missiles, {0} against the rest."); D("so.presetTip.2", "{1} against everything.");
             D("so.lvl.0", "Off"); D("so.lvl.1", "Free"); D("so.lvl.2", "Tight"); D("so.lvl.3", "Hold");
             D("so.changes", "Changes only"); D("so.everything", "Everything");
             D("so.available", "Available");
@@ -167,8 +178,8 @@ namespace AlternativeWeaponsControl
             D("so.ruleNo1", "Rule {0} of the Standing Orders list.");
             D("so.ruleNos", "Rules {0} of the Standing Orders list.");
             D("so.ruleNo", "rule #{0}");
-            D("so.ruleNone", "No rule of the list: the game does not fire (Never).");
-            D("so.flagTip.all", "Units in the game with this weapon:");
+            D("so.ruleNone", "No rule of the list: no automatic fire (Never)."); D("so.ruleCannot", "This weapon class never fires at such targets by itself (only by order).");
+            D("so.flagTip.all", "Units with this weapon:");
             D("so.flagTip.more", "and {0} more");
             D("so.viewTip.0", "Changes only: every rule set in this tab, also for weapons that are not in the present units (for example from another mission).");
             D("so.viewTip.1", "Available: all the weapons of the present units, set or not.");
@@ -183,7 +194,7 @@ namespace AlternativeWeaponsControl
             D("so.tipFor", "{0} against: {1}");
             D("so.tipSet", "Set in this tab.");
             D("so.tipAbove", "Not set in this tab: the level of the tab above applies.");
-            D("so.tipRules", "Not set in any tab: the rules of the game decide.");
+            D("so.tipRules", "Not set in any tab: the Standing Orders rules decide.");
             D("so.tipMixed", "Mixed - this circle covers several different settings:");
             D("so.tipMixedClick", "Left click sets all of them to {1}.\nRight click resets all of them to default.");
             D("so.tipClick", "Left click: toggle between {5}, {6}, {7}, {0}, then default.\nRight click: reset to default.");
@@ -208,15 +219,33 @@ namespace AlternativeWeaponsControl
             D("tgt.7", "Surfaced submarines: submarines that are not submerged.");
             D("so.hint", "Levels are the game's own settings for automatic engagement: how readily a weapon fires by itself. {0}: never. {1}: only while the weapon status is {1}. {2}: while the status is {2} or {1}. {3}: at any weapon status, even on {4}. A level is a rule of this tab: ammunition type x target category.");
             D("so.presets", "Presets:");
+            D("so.presetDefault", "Default");
+            D("so.presetDefaultBuiltIn", "built-in values");
+            D("so.presetDefaultSaved", "saved over by you");
+            D("so.presetHint", "Click: the presets. Choose one to apply it to this tab; the menu also saves the current settings into the shown preset, adds a new one, renames and deletes. \"{0}\" is always there: it cannot be renamed, deleting it brings back its built-in values. Presets are files next to the mod's settings.");
+            D("so.presetSaveTo", "Save the current settings into \"{0}\"");
+            D("so.presetNew", "Save as a new preset...");
+            D("so.presetRename", "Rename \"{0}\"...");
+            D("so.presetDelete", "Delete \"{0}\"");
+            D("so.presetReset", "Back to the built-in values of \"{0}\"");
+            D("so.presetSure", "Yes, sure");
+            D("so.presetNameNew", "Name of the new preset (it gets the current settings of the table).");
+            D("so.presetNameRename", "New name of the preset.");
+            D("so.presetNameKeys", "Enter: OK, Esc: cancel.");
+            D("so.presetNameBad", "This name cannot be used: it is empty, taken, or has characters a file name cannot have (\\ / : * ? \" < > |).");
             D("so.domTab", "Firing units: this table has the weapons of the units of this kind only, and what you set here is a rule for these firing units only.");
             D("lbl.Fire/UncoveredWeapons", "Weapons that no Standing Orders rule covers");
             D("pick.holdfire", "Hold Fire"); D("pick.autofree", "Auto-fire on Free"); D("pick.autotight", "Auto-fire on Tight"); D("pick.autohold", "Auto-fire on Hold");
             // ---- legend
             D("legend.dom", "AIR · MSL · SUR · SUB · LND - may the AI use the launcher by itself against aircraft, missiles and torpedoes, surface ships, submarines, land targets:");
-            D("legend.auto", "automatic");
-            D("legend.forced", "automatic, forced by the unit's Standing Orders (Always: works at any weapons status)");
-            D("legend.off", "off (click to switch; the group's switch sets all its launchers)");
-            D("legend.order", "off by the unit's Standing Orders (click: allowed for this launcher)");
+            D("legend.chip", "Inner dot: automatic fire is allowed at the unit's current weapons status (by the Standing Orders or by your override). Ring: green by the Standing Orders, orange your override, grey off.");
+            D("legend.ruleOn", "automatic, as the Standing Orders say");
+            D("legend.ruleOff", "no automatic fire, as the Standing Orders say");
+            D("legend.ovOn", "your override: automatic although the Standing Orders do not allow it");
+            D("legend.ovOff", "your override: off although the Standing Orders allow it");
+            D("legend.click", "Click: automatic fire on / off (an override for the current weapons status only; it ends by itself when the Standing Orders come to say the same). Right click: back to the Standing Orders.");
+
+
             D("legend.mixed", "mixed in the group");
             D("legend.manual", "Manual fire is never restricted. The switches are kept in the mission save.");
             D("legend.state", "State:");
@@ -267,6 +296,7 @@ namespace AlternativeWeaponsControl
             D("lbl.Ships/SamKeepLoaded", "Keep SAM missiles on the rails while hot");
             D("lbl.Ships/NoAutoTopUp", "No automatic reload of partly loaded rails");
             D("lbl.Fire/ClickMissilesUntilDestroyed", "Click on a target: missiles until destroyed");
+            D("lbl.Fire/DualRoleRulesPerTarget", "Dual-role missiles: rules per target");
             D("lbl.Ships/LoadAnimationFix", "Load / unload animation fix");
             D("lbl.Ships/SamAutoChargeRange", "Aircraft distance to charge");
             D("lbl.Fire/EngageByPlotRelation", "Disable AI cheating"); D("lbl.Fire/SamTightNezOnly", "On Tight: fire only in no-escape zone"); D("lbl.Fire/UnknownAirMinKnots", "Engage unidentified aircraft faster than"); D("unit.Fire/UnknownAirMinKnots", "kn");
@@ -304,7 +334,8 @@ namespace AlternativeWeaponsControl
             D("lbl.Guns/ManeuverSolutionLoss", "Solution lost when the target manoeuvres"); D("unit.Guns/ManeuverSolutionLoss", "%");
             D("lbl.Guns/RadarDirectorMinSolution", "Solution quality with radar directors");
             D("unit.Guns/RadarDirectorMinSolution", "x");
-            D("lbl.Guns/AmmunitionFix", "Custom accuracy and power");
+            D("lbl.Guns/AmmunitionFixAccuracy", "Custom accuracy");
+            D("lbl.Guns/AmmunitionFixPower", "Custom power");
             D("lbl.General/Debug", "Debug trace");
             D("lbl.Debug/StandingOrdersInMainMenu", "Standing Orders in the main menu");
             D("lbl.Debug/ScreenshotTabs", "Screenshot all tabs now"); D("btn.run", "Run");
@@ -325,6 +356,8 @@ namespace AlternativeWeaponsControl
             D("ammo.removeTip", "Remove from the table (the game's values apply again)");
             D("ammo.colCep", "Accuracy (CEP), m");
             D("ammo.colPower", "Warhead power");
+            D("ammo.sortName", "Sort: name");
+            D("ammo.sortPower", "Sort: power");
             D("unit.x", "x"); D("unit.nm", "nm");
         }
 
@@ -368,6 +401,9 @@ namespace AlternativeWeaponsControl
         /// <summary>The language setting changed: the next text is read in the new language.</summary>
         public static void Refresh() { _checkedAt = -1; }
 
+        /// <summary>Counts the loads of the texts: a text built from them is still the same while it does not change (the tab's tooltips).</summary>
+        public static int Epoch;
+
         static bool _checking;
 
         static void Check()
@@ -385,9 +421,9 @@ namespace AlternativeWeaponsControl
                 if (lang != _lang || _tr.Count == 0 && !_filesDone || forced != _forced)
                 {
                     _lang = lang; _forced = forced;
-                    _tr = Load(lang);
+                    _tr = Load(lang); Epoch++;
                 }
-                if (!_filesDone) { _filesDone = true; try { MakeFiles(); } catch (Exception e) { Trace("lang files: " + e.Message); } _tr = Load(_lang); }
+                if (!_filesDone) { _filesDone = true; try { MakeFiles(); } catch (Exception e) { Trace("lang files: " + e.Message); } _tr = Load(_lang); Epoch++; }
             }
             catch (Exception e) { Trace("Loc: " + e.Message); }
             finally { _checking = false; }

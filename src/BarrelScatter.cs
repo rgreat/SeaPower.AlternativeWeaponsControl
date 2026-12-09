@@ -1,3 +1,4 @@
+// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 using System;
 using System.Reflection;
 using UnityEngine;
@@ -67,7 +68,7 @@ namespace AlternativeWeaponsControl
                         var ci = System.Globalization.CultureInfo.InvariantCulture; var sb2 = new System.Text.StringBuilder();
                         float apart = 0f;
                         for (int k = 0; k < bx.Offs.Count; k++) { if (k > 0) sb2.Append('/'); sb2.Append((bx.Offs[k].magnitude * 67.200066f).ToString("0", ci)); for (int q = 0; q < k; q++) apart = Mathf.Max(apart, (bx.Offs[k] - bx.Offs[q]).magnitude); }
-                        Trace("barrel scatter: " + R.S(R.F(ws, "_systemName")) + " x" + bl.Count + " own offsets m " + sb2 + ", farthest pair " + (apart * 67.200066f).ToString("0", ci) + " m");
+                        Trace("barrel scatter: " + SysName(ws) + " x" + bl.Count + " own offsets m " + sb2 + ", farthest pair " + (apart * 67.200066f).ToString("0", ci) + " m");
                     }
                 }
             }
