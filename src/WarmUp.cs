@@ -199,17 +199,32 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>After a launch the game counts a reload when the rails are empty. A count on empty rails is not a warm-up: it is dropped at once; with a
-        /// demand the rails are loaded now and the warm-up runs on them, without one the launcher is cold.</summary>
+        /// demand the rails are loaded now and the warm-up runs on them, without one the launcher is cold. Launchers without a warm-up (the MK 141 / MK 143
+        /// canisters) are recharged here too: the game reloads them only for its own orders (an open task, a prep), and the click's one-shot task is already
+        /// consumed at this moment - without this the rails stay empty until the next order pays the whole cycle again (the trace 00:08:37: four AShM mounts
+        /// fired one missile each with needHot=False, were not reloaded, and no second salvo happened until the target died 4.5 minutes later).</summary>
         static void LaunchPostfix(object __instance)
         {
             try
             {
                 var ws = __instance;
                 if (_debug && Loaded(ws) == 0) TraceOrders(ws, "launch: rails empty");
-                if (!R.B(R.F(ws, "_isReloading")) || !CanWarm(ws) || !Idle(ws) || Loaded(ws) != 0) return;
+                if (!R.B(R.F(ws, "_isReloading")) || !Idle(ws) || Loaded(ws) != 0) return;
                 Box b; _warmBox.TryGetValue(ws, out b);
                 if (b != null && b.Btn) { b.Btn = false; if (_debug) Trace("sam button: ready ON dropped, the last missile is gone " + SamName(ws)); }   // the button holds the missiles on the rails, not the reloading
                 bool need = Demand(ws, b, MissionTime(), true);
+                if (!CanWarm(ws))
+                {
+                    // the demand (an open engage order, or the player's click order that goes on) must reach the game's own reload flow:
+                    // its top-up flag loads the rails after the count, and the mod's box machine holds them ready (the same flow the ready
+                    // button runs - it works for the canisters, the trace shows it working when pressed by hand)
+                    if (need && MagazineCount(ws) > 0 && R.B(R.P(R.F(ws, "_baseObject"), "IsPlayerObject")))
+                    {
+                        R.SetF(ws, "_topUpAfterReload", true);
+                        Charge(ws, "launch: the order goes on (no warm-up: the rails are loaded after the count)");
+                    }
+                    return;
+                }
                 if (CycleModel())
                 {
                     // the game's own order after a salvo: the reload count runs on the empty rails, the load comes after it (with a demand), as for its own orders
@@ -464,6 +479,10 @@ namespace AlternativeWeaponsControl
                         var tg = R.F(t, "_targetObject");
                         if (tg != null && !R.B(R.P(tg, "IsDestroyed"))) return "open order at " + UName(tg);
                     }
+                // the player's click order goes on (OrderRepeat): the click's one-shot task is consumed by the first salvo,
+                // but the demand must live on - the launchers are recharged for the next salvo without a new order (the trace
+                // 00:08:37: needHot=False right at the launch, the rails stayed empty)
+                if (ClickOrderFor(bo, names)) return "the player's click order goes on";
                 var me = _inst;
                 var ai = R.F(bo, "_ai");
                 if (me != null && me._samAutoRange != null && AirClosing(bo, me._samAutoRange.Value)) return "aircraft (unknown / hostile) coming in";
@@ -532,8 +551,8 @@ namespace AlternativeWeaponsControl
                 var rr = R.F(ap, "_launchRangesInUnity"); float minR = 0f, maxR = 0f;
                 if (rr is UnityEngine.Vector2) { minR = ((UnityEngine.Vector2)rr).x * NmPerUnit; maxR = ((UnityEngine.Vector2)rr).y * NmPerUnit; }
                 const BindingFlags inst = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                if (_miDiagAmmoFor == null) _miDiagAmmoFor = ai.GetType().GetMethod("AmmoForTarget", inst);
-                if (_miDiagHandled == null) _miDiagHandled = ai.GetType().GetMethod("CheckIfAlreadyHandled", inst);
+                if (_miDiagAmmoFor == null) foreach (var m in ai.GetType().GetMethods(inst)) if (m.Name == "AmmoForTarget" && m.GetParameters().Length == 3) { _miDiagAmmoFor = m; break; }   // two overloads: GetMethod(name) throws AmbiguousMatch
+                if (_miDiagHandled == null) foreach (var m in ai.GetType().GetMethods(inst)) if (m.Name == "CheckIfAlreadyHandled") { _miDiagHandled = m; break; }
                 var myPos = (UnityEngine.Vector3)R.V(R.V(bo, "transform"), "position");
                 var sb = new System.Text.StringBuilder();
                 foreach (DictionaryEntry de in pt)

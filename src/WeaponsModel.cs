@@ -561,15 +561,19 @@ namespace AlternativeWeaponsControl
 
         public sealed class UnitW
         {
-            // the player's chip overrides, per weapons status (0 Free, 1 Tight, 2 Hold): launcher index -> domains turned on / off over the game's rules (saved with the unit)
+            // the player's chip overrides, per weapons status (0 Free, 1 Tight, 2 Hold): launcher index -> domains turned on / off / self-defence over the game's rules (saved with the unit;
+            // self-defence - the release game's middle state: the launchers answer the unit's threats and attackers only)
             public readonly Dictionary<int, int>[] OvOn = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
             public readonly Dictionary<int, int>[] OvOff = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
-            public int OvCount, OvOnCount, OvVersion;
+            public readonly Dictionary<int, int>[] OvSd = { new Dictionary<int, int>(), new Dictionary<int, int>(), new Dictionary<int, int>() };
+            public int OvCount, OvOnCount, OvSdCount, OvVersion;
             public int PurgeKey = int.MinValue; public double PurgeAgain;   // automatic engagements checked against the rules: the status / overrides / rules seen, and one more check a second later
             // the "on" overrides as the game's rule checks ask them (rebuilt when OvVersion or the launcher list changes): per status, ammunition -> domains, weapon class -> domains
             public int OnSetVersion = -1;
             public readonly Dictionary<string, int>[] OnAmmo = { new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>() };
             public readonly int[][] OnCls = { new int[32], new int[32], new int[32] };
+            // the self-defence overrides the same way (release): ammunition -> domains (the doctrine gates let a self-defence ammunition through for the threats only)
+            public readonly Dictionary<string, int>[] SdAmmo = { new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>() };
             public readonly Dictionary<int, Launcher> ByIndex = new Dictionary<int, Launcher>();
             public bool SnapInit;
             public volatile bool RulesDirty = true;                                      // the unit's rule set raised PropertyChanged (the game's editor, a parent change, AllowByRules)
@@ -579,6 +583,17 @@ namespace AlternativeWeaponsControl
             public volatile int DocEpoch; public int DocSeenEpoch;                         // DocEpoch: the rule set raised PropertyChanged
             public object DocRules, DocLs; public bool DocPlayer;
             public int StFrame = -1; public string StVal;                                    // the unit's weapons status, read once per frame (WeaponStatusOf)
+            public int RuleFrame = -1; public readonly int[] RuleDom = { -1, -1, -1 };       // the domains the rules hold a chip on at (per status, RuleAdmitMask): computed once per frame
+            public int SdRuleFrame = -1; public readonly int[] RuleSdDom = { -1, -1, -1 };   // the domains the rules hold in SELF-DEFENCE at (per status, RuleSdDomMask - release, Tight): computed once per frame
+            public readonly Dictionary<string, int>[] RuleSdAmmo = { new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>() };   // their ammunition (EnsureRuleSdSets, per frame)
+            public double ClickUntil;                                                        // the last chip click that turned a pair on: until then the unit's targets of ClickDom are not "handled" (AI.CheckIfAlreadyHandled says no, the game runs the unit's own engage decision) and the chip order is placed (OrderRepeat.ChipOrderTick)
+            public double ChipTry;                                                           // the next attempt of the chip order (one a second, a refused one after 5 s)
+            public readonly int[] ClickDom = { 0, 0, 0 };                                    // the domains of that click, per status
+            public readonly HashSet<int>[] ClickPairs = { new HashSet<int>(), new HashSet<int>(), new HashSet<int>() };   // the pairs of that click (launcher index * 64 + domain): only their ammunition is ordered (OrderRepeat.ChipOrderTick) - a launcher already on repeats nothing
+            public readonly HashSet<string> ChipPlaced = new HashSet<string>();              // the ammunition the current window's chip order is already placed for
+            public int WakeSt = -1, WakeDoc = -1, WakeFrame = -1;                            // the standing orders' state seen last (the status / the doctrine switches) and the frame it was compared on
+            public readonly HashSet<int> WakeOn = new HashSet<int>();                        // the pairs the standing orders hold effectively on now (launcher index * 64 + domain): a transition to on wakes the decision like a click (WakeOnTransitions)
+            public int AsmFreeFrame = -1; public bool AsmFree;                               // the unit has a launcher whose rules hold it on against surface at Weapons Free (the AShM doctrine): computed once per frame (AsmFreeRuleOn)
             public bool OldRules;                                                        // loaded from a save written by a mod version older than RulesFixedIn: its WeaponsTight surface rules are still to be corrected
             public object Hooked;                                                        // the rule set whose PropertyChanged is subscribed
             public List<int> EmconOff = new List<int>();                            // the radars (indices in _sensorSystems) Strict EMCON turned off: turned on again when it ends
@@ -623,7 +638,8 @@ namespace AlternativeWeaponsControl
         static bool _legacy;
         const string ItAuto = "AutoAttackSurface", ItSam = "ShipsAutoUseSAMsAgainstSurfaceTargets", ItAsm = "ShipsAutoUseAntiShipMissilesAgainstSurfaceTargets";
         static readonly string[] Items = { ItAuto, ItSam, ItAsm };
-        static readonly string[] ItemLabels = { "Auto attack surface", "Ships auto-use SAMs against surface targets", "Ships auto-use anti-ship missiles against surface targets" };
+        static readonly string[] ItemLabels = { "Auto attack surface", "Ships auto-use SAMs against surface targets", "Ships auto-use anti-ship missiles against surface targets", "On Tight: engage hostile aircraft" };
+        const int ItTightAir = 3;   // only a blocker label for the chip tip: the release game admits aircraft at Tight by this doctrine item only
 
         static object DoctrineItem(object unit, int item) { return R.P(R.P(unit, "TacticalDoctrine"), Items[item]); }
 
@@ -674,7 +690,43 @@ namespace AlternativeWeaponsControl
         /// <summary>Release game: "On Tight: engage hostile aircraft" of the doctrine (null when the unit has no such item).</summary>
         public static object TightAirItem(object unit) { return _legacy && R.Is(unit, _tVessel) ? R.P(R.P(unit, "TacticalDoctrine"), "ShipsOnWeaponsTightEngageHostileAircraft") : null; }
 
+        /// <summary>Release: every ammunition of the launcher that can engage the domain is an anti-ship missile. The doctrine item "auto-use AShM against surface targets"
+        /// covers Weapons Free only, so such a launcher gets no rule-on at Tight; one non-AShM ammunition (a SAM able to hit the surface, a rocket) keeps the normal rules.</summary>
+        static bool LegacyAsmOnly(object unit, Launcher l, int d)
+        {
+            // the rule binds every unit OF THE PLAYER (ships, aircraft, ground units): at Tight the auto-use of
+            // anti-ship missiles stays a Weapons Free feature for them all (the AI's own units keep the vanilla behaviour)
+            if (!R.B(R.P(unit, "IsPlayerObject"))) return false;
+            for (int i = 0; i < l.Ammo.Count; i++)
+            {
+                if ((l.AmmoDom[i] & d) == 0) continue;
+                object ap = null;
+                try { ap = R.F(R.Call(unit, "getAmmunitionByName", l.Ammo[i]), "_ap"); } catch { }
+                if (ap == null || !IsAsm(ap)) return false;   // an ammunition the item does not cover keeps the launcher with the normal rules
+            }
+            return true;
+        }
+
         static bool RulesAvailable { get { return _miPermits != null && _tAeRule != null && _tAeCtx != null && _miDomainOf != null; } }
+
+        /// <summary>Release: does the unit have a launcher the rules hold on against surface at Weapons Free (the doctrine item "auto-use anti-ship missiles
+        /// against surface targets" on, or a non-missile ammunition of the launcher keeping it on)? The answer of RulesAt at Free, cached per frame
+        /// (the answer feeds the stand-down check of every AI pass).</summary>
+        internal static bool AsmFreeRuleOn(object unit, UnitW w)
+        {
+            int f = UnityEngine.Time.frameCount;
+            if (w.AsmFreeFrame == f) return w.AsmFree;
+            w.AsmFreeFrame = f; w.AsmFree = false;
+            if (_legacy && R.B(R.P(unit, "IsPlayerObject")))
+                try
+                {
+                    var ls = CachedLaunchers(unit, w);
+                    for (int i = 0; i < ls.Count; i++)
+                        if (ls[i].HasAsm && RulesAt(unit, ls[i], DSur, 0)) { w.AsmFree = true; break; }
+                }
+                catch { }
+            return w.AsmFree;
+        }
 
         const string VersionKey = "AlternativeWeaponsControl_Version", RulesFixedIn = "1.7.0";
 
@@ -823,11 +875,20 @@ namespace AlternativeWeaponsControl
             return sb.Length > 0 ? sb.ToString() : null;
         }
 
-        /// <summary>A chip: what the game's rules say (inner dot) and what the unit does (ring) at the unit's current weapons status, and whether the player overrides it. A group's chip is the OR of its launchers'.</summary>
-        [Flags] public enum Chip { None = 0, RuleOn = 1, RuleOff = 2, On = 4, Off = 8, Ov = 16 }
+        /// <summary>A chip: what the game's rules say (inner dot) and what the unit does (ring) at the unit's current weapons status, and whether the player overrides it. A group's chip is the OR of its launchers'.
+        /// SelfDefence (release game): the middle state of the three ON / Self-Defence / OFF - the launchers fire only at the unit's threats (the targets the vanilla Tight self-defence
+        /// admits: the weapons in flight at the unit, an aircraft heading at it within the 10 nm window) and at an identified hostile that is attacking the unit right now, at any range
+        /// (the same admission the mod restores for the other side, AttackerAdmitsTight); the ordinary contacts of the domain stay untouched. Since 2.3.0 the yellow is also the
+        /// RULES' own state at Weapons Tight (RuleSd - the vanilla game self-defends there): no click behind it, RuleSd marks it in the hints.</summary>
+        [Flags] public enum Chip { None = 0, RuleOn = 1, RuleOff = 2, On = 4, Off = 8, Ov = 16, Sd = 32, RuleSd = 64 }
 
         /// <summary>The group has launchers of both kinds (inner or ring).</summary>
-        public static bool IsMixed(Chip st) { return (st & (Chip.RuleOn | Chip.RuleOff)) == (Chip.RuleOn | Chip.RuleOff) || (st & (Chip.On | Chip.Off)) == (Chip.On | Chip.Off); }
+        public static bool IsMixed(Chip st)
+        {
+            if ((st & (Chip.RuleOn | Chip.RuleOff)) == (Chip.RuleOn | Chip.RuleOff)) return true;
+            int kinds = ((st & Chip.On) != 0 ? 1 : 0) + ((st & Chip.Off) != 0 ? 1 : 0) + ((st & Chip.Sd) != 0 ? 1 : 0);
+            return kinds > 1;
+        }
 
         /// <summary>The weapons statuses in the order of the player's overrides: 0 Free, 1 Tight, 2 Hold.</summary>
         public static readonly string[] StNames = { "Free", "Tight", "Hold" };
@@ -844,21 +905,77 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>Do the game's rules let the launcher engage the domain by itself at the status (0 Free, 1 Tight, 2 Hold)? Beta: the auto-engage rules (with the mod's "On Tight" layer,
-        /// without the player's chip overrides); release: the doctrine switches, and nothing at Weapons Hold (the game's AI does not engage by itself at Hold).</summary>
+        /// without the player's chip overrides); release: the doctrine switches, and nothing at Weapons Hold (the game's own rules; a chip turned on at Hold works through the mod's search gates, a chip on at Tight admits its targets by itself through the TightAdmit postfix). Release, the AIR domain
+        /// at Tight: the game admits aircraft only by the doctrine item "On Tight: engage hostile aircraft" (AI.ShipsOnWeaponsTightCanEngageHostileAircraft), so the rules say yes
+        /// only while that item is on - a chip turned on against AIR is then the player's override that admits the aircraft (TightAirChipPostfix).</summary>
         public static bool RulesAt(object unit, Launcher l, int d, int s)
         {
             if ((l.Domains & d) == 0) return false;
-            if (_legacy) return s != 2 && LegacyAllowed(unit, l, d, null);
+            if (_legacy)
+            {
+                if (s == 2 || !LegacyAllowed(unit, l, d, null)) return false;
+                if (s == 1)
+                {
+                    if (d == DAir)
+                    {
+                        var it = TightAirItem(unit);
+                        // the doctrine item decides: on - the rules hold the pair ON themselves (the vanilla game hunts hostile aircraft at Tight: the green
+                        // by the rules, no override; 2.3.1: the item-on case lost its "return true" in the 2.3.0 edit and the AIR chips showed off);
+                        // off - the rules hold it in SELF-DEFENCE (RulesSd, the yellow by the rules: the vanilla answers the threats only)
+                        if (it != null) return R.B(R.P(it, "ResolvedValue"));
+                    }
+                    // 2.3.0 (the owner: "выставляй чипы по умолчанию в Self-Defence там где это было так по правилам ванильной игры"): at Weapons Tight
+                    // the vanilla release game answers the unit's threats and attackers only (+ the doctrine aircraft for AIR, the branch above) -
+                    // the rules hold NO pair on against the other domains there. What the rules say instead is RulesSd (the yellow by the
+                    // rules, no click behind it); hunting the ordinary contacts at Tight is the player's chip click, as before. This also
+                    // keeps the anti-ship-only launchers off at Tight (the game blocks the AShM auto-use there - the switch covers Free only).
+                    return false;
+                }
+                return true;
+            }
             if (!RulesAvailable) return s == 0;   // no rules found: the game's own fallback (only Free engages)
             return DocAllowed(unit, l, d, StNames[s], s != 2);   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain is not forced)
         }
 
-        /// <summary>The player's override of the pair at the status: 1 on, -1 off, 0 none.</summary>
+        /// <summary>Release, Weapons Tight: the vanilla game self-defends there - it answers the unit's threats and attackers only (the doctrine aircraft item keeps its
+        /// own hunting for AIR), so the rules hold the pair in SELF-DEFENCE, not on (2.3.0, the owner: the chips default to Self-Defence where the vanilla game
+        /// self-defended). The domain's doctrine gates must allow the weapon (they gate the threat answer too); the AIR domain counts only while the doctrine
+        /// item "engage hostile aircraft at Tight" is OFF (while it is on the rules hunt aircraft themselves); a launcher whose ammunition for the domain is all
+        /// anti-ship missile stays OFF (the game blocks the AShM auto-use at Tight - the switch covers Weapons Free only).</summary>
+        public static bool RulesSd(object unit, Launcher l, int d, int s)
+        {
+            if (!_legacy || s != 1 || (l.Domains & d) == 0 || !LegacyAllowed(unit, l, d, null)) return false;
+            if (d == DAir) { var it = TightAirItem(unit); return it != null && !R.B(R.P(it, "ResolvedValue")); }
+            return !LegacyAsmOnly(unit, l, d);
+        }
+
+        /// <summary>The domains the rules hold in self-defence at the status (the yellow chips by the rules, no override), computed once per frame like RuleAdmitMask.</summary>
+        public static int RuleSdDomMask(object unit, UnitW w, int s)
+        {
+            int f = UnityEngine.Time.frameCount;
+            if (w.SdRuleFrame != f) { w.SdRuleFrame = f; w.RuleSdDom[0] = w.RuleSdDom[1] = w.RuleSdDom[2] = -1; }
+            int v = w.RuleSdDom[s];
+            if (v >= 0) return v;
+            v = 0;
+            var ls = CachedLaunchers(unit, w);
+            for (int i = 0; i < ls.Count; i++)
+                for (int k = 0; k < Domains.Length; k++)
+                {
+                    int d = Domains[k];
+                    if ((v & d) != 0 || (ls[i].Domains & d) == 0 || !RulesSd(unit, ls[i], d, s)) continue;
+                    v |= d;
+                }
+            w.RuleSdDom[s] = v;
+            return v;
+        }
+
+        /// <summary>The player's override of the pair at the status: 1 on, -1 off, 2 self-defence (release), 0 none.</summary>
         static int Ov(UnitW w, int s, int idx, int d)
         {
             int m;
             if (w.OvOn[s].TryGetValue(idx, out m) && (m & d) != 0) return 1;
             if (w.OvOff[s].TryGetValue(idx, out m) && (m & d) != 0) return -1;
+            if (w.OvSd[s].TryGetValue(idx, out m) && (m & d) != 0) return 2;
             return 0;
         }
 
@@ -870,26 +987,40 @@ namespace AlternativeWeaponsControl
             if (v == 0) m.Remove(idx); else m[idx] = v;
         }
 
-        /// <summary>Sets the player's override of the pair at the status (1 on, -1 off, 0 none).</summary>
+        /// <summary>Sets the player's override of the pair at the status (1 on, -1 off, 2 self-defence (release), 0 none). The three kinds are mutually exclusive.
+        /// (2.3.1: the on mask took "v &gt; 0" - a self-defence override landed in OvOn as well, Ov read it back as 1 ("on"): no yellow, the click cycle stuck between
+        /// on and self-defence - OFF was unreachable - and every OvOn reader (the gates, the selector, the stand-down) treated the yellow pair as a full on.)</summary>
         static void SetOv(UnitW w, int s, int idx, int d, int v)
         {
-            SetMask(w.OvOn[s], idx, d, v > 0);
+            SetMask(w.OvOn[s], idx, d, v == 1);
             SetMask(w.OvOff[s], idx, d, v < 0);
-            int n = 0, on = 0;
-            for (int i = 0; i < 3; i++) { n += w.OvOn[i].Count + w.OvOff[i].Count; on += w.OvOn[i].Count; }
-            w.OvCount = n; w.OvOnCount = on; w.OvVersion++;
+            SetMask(w.OvSd[s], idx, d, v == 2);
+            int n = 0, on = 0, sd = 0;
+            for (int i = 0; i < 3; i++) { n += w.OvOn[i].Count + w.OvOff[i].Count + w.OvSd[i].Count; on += w.OvOn[i].Count; sd += w.OvSd[i].Count; }
+            w.OvCount = n; w.OvOnCount = on; w.OvSdCount = sd; w.OvVersion++;
         }
 
-        /// <summary>What the unit does with the pair at the status: the player's override, else the game's rules.</summary>
+        /// <summary>The pair's mode at the status: 1 on, -1 off, 2 self-defence (the release game's middle state; fires only at the unit's threats / attackers), 0 = as the rules say.</summary>
+        internal static int ModeAt(object unit, UnitW w, Launcher l, int d, int s)
+        {
+            if ((l.Domains & d) == 0) return 0;
+            return Ov(w, s, l.Index, d);
+        }
+
+        /// <summary>What the unit does with the pair at the status: the player's override, else the game's rules. A self-defence pair is not "on": it answers the threats
+        /// only (the admission and the selector keep the ordinary contacts of the domain away), so the wake / join machinery of a full "on" must not run for it.</summary>
         public static bool EffectiveAt(object unit, UnitW w, Launcher l, int d, int s)
         {
             if ((l.Domains & d) == 0) return false;
             int o = Ov(w, s, l.Index, d);
-            return o != 0 ? o > 0 : RulesAt(unit, l, d, s);
+            return o != 0 ? o == 1 : RulesAt(unit, l, d, s);   // == 1: a self-defence pair (2) is not "on" (it answers the threats only); 2 counted as on made the click cycle stick at self-defence
         }
 
         /// <summary>The launchers the player turned off at the unit's current weapons status (launcher index -> domains).</summary>
         internal static Dictionary<int, int> OffNow(object unit, UnitW w) { return w.OvOff[CurSt(unit)]; }
+
+        /// <summary>The launchers the player put into self-defence at the unit's current weapons status (launcher index -> domains).</summary>
+        internal static Dictionary<int, int> SdNow(object unit, UnitW w) { return w.OvSd[CurSt(unit)]; }
 
         /// <summary>The player turned the pair off at the current weapons status (an override).</summary>
         internal static bool PlayerOff(object unit, Launcher l, int d) { UnitW w; return UnitsW.TryGetValue(unit, out w) && w.OvCount > 0 && Ov(w, CurSt(unit), l.Index, d) < 0; }
@@ -900,24 +1031,26 @@ namespace AlternativeWeaponsControl
             if ((l.Domains & d) == 0) return Chip.None;
             var w = W(unit);
             int s = CurSt(unit);
-            bool r = RulesAt(unit, l, d, s);
             int o = Ov(w, s, l.Index, d);
-            bool e = o != 0 ? o > 0 : r;
-            return (r ? Chip.RuleOn : Chip.RuleOff) | (e ? Chip.On : Chip.Off) | (o != 0 ? Chip.Ov : Chip.None);
+            bool rsd = o == 0 && RulesSd(unit, l, d, s);   // the rules hold the pair in self-defence themselves (release, Tight): the yellow shows without a click
+            bool r = RulesAt(unit, l, d, s);
+            bool e = o == 1 || (o == 0 && r);   // a self-defence pair is not "on": it answers the threats only (o > 0 once made Chip.Sd unreachable: no yellow, no cycling)
+            return (rsd ? Chip.RuleSd : r ? Chip.RuleOn : Chip.RuleOff) | (e ? Chip.On : (o == 2 || rsd) ? Chip.Sd : Chip.Off) | (o != 0 ? Chip.Ov : Chip.None);
         }
 
         public static Chip StateShown(object unit, Launcher l, int d) { return State(unit, l, d); }
 
-        /// <summary>The player's overrides that say the same as the game's rules (the rules were changed since) are dropped: the chip follows the rules again.</summary>
+        /// <summary>The player's overrides that say the same as the game's rules (the rules were changed since) are dropped: the chip follows the rules again. The rules' own
+        /// Tight self-defence (2.3.0) makes a stored sd override redundant and KEEPS an off override (off is not self-defence).</summary>
         static void NormalizeOv(object unit, UnitW w)
         {
             if (w.OvCount == 0) return;
             var ls = CachedLaunchers(unit, w);
             List<KeyValuePair<int, int>> drop = null;
             for (int s = 0; s < 3; s++)
-                for (int k = 0; k < 2; k++)
+                for (int k = 0; k < 3; k++)   // 0 on, 1 off, 2 self-defence (an sd override the rules now hold themselves at Tight is dropped as redundant)
                 {
-                    var m = k == 0 ? w.OvOn[s] : w.OvOff[s];
+                    var m = k == 0 ? w.OvOn[s] : k == 1 ? w.OvOff[s] : w.OvSd[s];
                     foreach (var kv in m)
                     {
                         Launcher l;
@@ -925,12 +1058,15 @@ namespace AlternativeWeaponsControl
                         foreach (var d in Domains)
                         {
                             if ((kv.Value & d) == 0) continue;
-                            if ((l.Domains & d) == 0 || RulesAt(unit, l, d, s) == (k == 0)) (drop ?? (drop = new List<KeyValuePair<int, int>>())).Add(new KeyValuePair<int, int>(s * 2 + k, kv.Key * 64 + d));
+                            bool redundant = k == 0 ? RulesAt(unit, l, d, s)                                          // the rules hold it on
+                                            : k == 1 ? !RulesAt(unit, l, d, s) && !RulesSd(unit, l, d, s)   // the rules hold it OFF (their self-defence is not off)
+                                            : RulesSd(unit, l, d, s);                                       // the rules hold it in self-defence themselves
+                            if ((l.Domains & d) == 0 || redundant) (drop ?? (drop = new List<KeyValuePair<int, int>>())).Add(new KeyValuePair<int, int>(s * 3 + k, kv.Key * 64 + d));
                         }
                     }
                 }
             if (drop == null) return;
-            foreach (var p in drop) SetOv(w, p.Key / 2, p.Value / 64, p.Value % 64, 0);
+            foreach (var p in drop) SetOv(w, p.Key / 3, p.Value / 64, p.Value % 64, 0);
             Trace("chip overrides: " + UidName(unit) + " " + drop.Count + " dropped (the Standing Orders now say the same)");
         }
 
@@ -954,44 +1090,205 @@ namespace AlternativeWeaponsControl
             w.SnapInit = true;
         }
 
+        const double ClickGraceSec = 30.0;   // a click that turns a chip on releases the unit's targets of that domain from the stand-down for this long
+
+        /// <summary>The launcher's ammunition that can engage the domain: the chip's scope for the stop on the chip going off (CeasePairs).
+        /// Without per-ammunition domains the whole launcher: the engagement check by the ammunition being fired keeps the other stores.</summary>
+        static List<string> AmmoOfDom(Launcher l, int d)
+        {
+            var r = new List<string>();
+            for (int i = 0; i < l.Ammo.Count; i++) if (l.AmmoDom != null && i < l.AmmoDom.Length && (l.AmmoDom[i] & d) != 0) r.Add(l.Ammo[i]);
+            if (r.Count == 0) r.AddRange(l.Ammo);
+            return r;
+        }
+
         /// <summary>Click on a chip (one launcher, a group's or a section's): at the unit's current weapons status the pairs are switched on, or off when any of them is on now;
-        /// where that is what the game's rules say anyway there is no override, otherwise it is the player's override for this status only.</summary>
+        /// where that is what the game's rules say anyway there is no override, otherwise it is the player's override for this status only. A click that ends with a pair
+        /// effectively on also wakes the unit's own engage decision for that domain for ClickGraceSec: the game stands a target down while somebody engages it
+        /// (AI.CheckIfAlreadyHandled), so without this a chip turned on changed nothing until the current wave ended - the click is an order (trace 22:14: the
+        /// Burevestnik's URK-5 got exactly one launcher offer, while the chip was clicked off; the click back on left no override and nothing happened).</summary>
         public static void Cycle(object unit, List<KeyValuePair<Launcher, int>> pairs)
         {
             if (pairs == null || pairs.Count == 0) return;
             var w = W(unit);
             int s = CurSt(unit);
             SyncDoctrine(unit, w);
-            bool anyOn = false;
-            foreach (var p in pairs) if (EffectiveAt(unit, w, p.Key, p.Value, s)) { anyOn = true; break; }
-            bool want = !anyOn;
-            int n = 0;
+            // the three-phase click of the release game: ON -> Self-Defence -> OFF -> ON (the beta game keeps its two-phase ON/OFF:
+            // its Standing Orders machinery has no middle state). A group goes to the next phase of its most-on launcher:
+            // any pair on -> all self-defence, else any self-defence (the player's, or the rules' own Tight one) -> all off, else all on.
+            // A state the rules hold themselves stores no override.
+            bool anyOn = false, anySd = false;
             foreach (var p in pairs)
             {
-                if (want && _legacy && s == 2) continue;   // the release game's AI never engages by itself at Weapons Hold: an "on" there could not work
+                if (EffectiveAt(unit, w, p.Key, p.Value, s)) { anyOn = true; break; }
+                if (_legacy)
+                {
+                    int o0 = Ov(w, s, p.Key.Index, p.Value);
+                    if (o0 == 2 || (o0 == 0 && RulesSd(unit, p.Key, p.Value, s))) anySd = true;
+                }
+            }
+            int want = anyOn ? (_legacy ? 2 : -1) : anySd ? -1 : 1;   // 1 on, 2 self-defence, -1 off; the beta game has no middle state: its click stays on/off
+            int n = 0, wake = 0;
+            var stopped = want == 1 ? null : new List<KeyValuePair<Launcher, List<string>>>();
+            var calmed = new List<KeyValuePair<Launcher, List<string>>>();   // on -> self-defence: the offensive engagements end, the defensive ones stay
+            foreach (var p in pairs)
+            {
+                int wasOv = Ov(w, s, p.Key.Index, p.Value);
+                bool was = EffectiveAt(unit, w, p.Key, p.Value, s);
+                bool wasSd = wasOv == 2 || (wasOv == 0 && RulesSd(unit, p.Key, p.Value, s));   // the click's start state, read before the override is replaced
                 bool r = RulesAt(unit, p.Key, p.Value, s);
-                SetOv(w, s, p.Key.Index, p.Value, want == r ? 0 : want ? 1 : -1);
+                bool rsd = !r && RulesSd(unit, p.Key, p.Value, s);   // the rules hold the pair in self-defence themselves (release, Tight)
+                int v;   // what the click stores: the state is stored only where it differs from the rules (a self-defence pair the rules hold themselves stores nothing)
+                if (want == 2) v = rsd ? 0 : 2;
+                else if (want == 1) v = r ? 0 : 1;
+                else v = r || rsd ? -1 : 0;
+                SetOv(w, s, p.Key.Index, p.Value, v);
+                if (!was && EffectiveAt(unit, w, p.Key, p.Value, s)) { w.ClickDom[s] |= p.Value; w.ClickPairs[s].Add(p.Key.Index * 64 + p.Value); wake++; }   // the click turned the pair on
+                else if (want == -1 && (was || wasSd)) stopped.Add(new KeyValuePair<Launcher, List<string>>(p.Key, AmmoOfDom(p.Key, p.Value)));   // the click turned the pair off (from on, or from self-defence: its defensive fire ends too)
+                else if (want == 2 && was) calmed.Add(new KeyValuePair<Launcher, List<string>>(p.Key, AmmoOfDom(p.Key, p.Value)));   // on -> self-defence: stop firing at the ordinary contacts
                 n++;
             }
+            if (wake > 0) w.ClickUntil = MissionTime() + ClickGraceSec;
+            else if (want == 2)
+            {
+                // self-defence withdraws the pending chip order of the clicked domains (it is not an order to engage)
+                foreach (var p in pairs) w.ClickPairs[s].Remove(p.Key.Index * 64 + p.Value);
+                int dom = 0; foreach (var k in w.ClickPairs[s]) dom |= k % 64;
+                w.ClickDom[s] = dom;
+                if (dom == 0) { w.ClickUntil = 0.0; ChipOrderCancel(unit); }
+                // the launchers that were firing at ordinary contacts stop (like the Stop button, threats excepted);
+                // the defensive fire (at the unit's threats / attackers) goes on
+                CeasePairs(unit, w, calmed, "chip click self-defence at Weapons " + StNames[s], true);
+            }
+            else if (want == -1)
+            {
+                // the click off withdraws the wake and the pending chip order of the clicked domains (the order is not wanted any more)
+                foreach (var p in pairs) w.ClickPairs[s].Remove(p.Key.Index * 64 + p.Value);
+                int dom = 0; foreach (var k in w.ClickPairs[s]) dom |= k % 64;
+                w.ClickDom[s] = dom;
+                if (dom == 0) { w.ClickUntil = 0.0; ChipOrderCancel(unit); }
+                // and it is a Stop order for the launchers it turned off: the game keeps their engagements and waiting orders running otherwise
+                // (trace 02:59: the RBU rockets stopped only by a second click on the Stop button) - CeasePairs is the Stop button's core
+                CeasePairs(unit, w, stopped, "chip click off at Weapons " + StNames[s]);
+            }
+            WakeLearn(unit, w);
             var which = new System.Text.StringBuilder();
             foreach (var p in pairs) which.Append(which.Length > 0 ? ", " : "").Append(WpnTag(p.Key.Name)).Append(" #").Append(p.Key.Index).Append(string.IsNullOrEmpty(p.Key.Loc) ? "" : " (" + p.Key.Loc + ")").Append(" dom ").Append(p.Value);
-            Trace("chip click: " + UidName(unit) + " " + n + " chip(s) " + (want ? "on" : "off") + " at Weapons " + StNames[s] + ", overrides " + w.OvCount + ": " + which);
+            Trace("chip click: " + UidName(unit) + " " + n + " chip(s) " + (want == 2 ? "self-defence" : want == 1 ? "on" : "off") + " at Weapons " + StNames[s] + ", overrides " + w.OvCount + ": " + which);
         }
 
-        /// <summary>Right click on a chip: the player's overrides of these pairs at the unit's current weapons status are dropped (back to the game's rules).</summary>
+        /// <summary>Right click on a chip: the player's overrides of these pairs at the unit's current weapons status are dropped (back to the game's rules).
+        /// Pairs that this turns on wake the unit's engage decision for their domain as a click on does (Cycle).</summary>
         public static void ResetToDefault(object unit, List<KeyValuePair<Launcher, int>> pairs)
         {
             if (pairs == null || pairs.Count == 0) return;
             UnitW w;
             if (!UnitsW.TryGetValue(unit, out w) || w.OvCount == 0) return;
-            int s = CurSt(unit), n = 0;
-            foreach (var p in pairs) if (Ov(w, s, p.Key.Index, p.Value) != 0) { SetOv(w, s, p.Key.Index, p.Value, 0); n++; }
+            int s = CurSt(unit), n = 0, wake = 0, off = 0;
+            var stopped = new List<KeyValuePair<Launcher, List<string>>>();
+            foreach (var p in pairs) if (Ov(w, s, p.Key.Index, p.Value) != 0)
+            {
+                bool wasSd = Ov(w, s, p.Key.Index, p.Value) == 2;
+                bool was = EffectiveAt(unit, w, p.Key, p.Value, s);
+                SetOv(w, s, p.Key.Index, p.Value, 0);
+                bool now = EffectiveAt(unit, w, p.Key, p.Value, s);
+                if (!was && now) { w.ClickDom[s] |= p.Value; w.ClickPairs[s].Add(p.Key.Index * 64 + p.Value); wake++; }   // the reset turned the pair on
+                else if ((was && !now) || (wasSd && !now)) { w.ClickPairs[s].Remove(p.Key.Index * 64 + p.Value); off++; stopped.Add(new KeyValuePair<Launcher, List<string>>(p.Key, AmmoOfDom(p.Key, p.Value))); }   // the reset turned the pair off (from on, or from self-defence: its defensive fire ends too): the wake of the domain goes with it, the launchers are stopped (CeasePairs)
+                n++;
+            }
+            if (off > 0) { int dom = 0; foreach (var k in w.ClickPairs[s]) dom |= k % 64; w.ClickDom[s] = dom; }
+            if (wake > 0) w.ClickUntil = MissionTime() + ClickGraceSec;
+            else if (off > 0 && w.ClickDom[s] == 0) { w.ClickUntil = 0.0; ChipOrderCancel(unit); }
+            if (stopped.Count > 0) CeasePairs(unit, w, stopped, "chip reset off at Weapons " + StNames[s]);
+            WakeLearn(unit, w);
             Trace("chip reset: " + UidName(unit) + " " + n + " override(s) dropped at Weapons " + StNames[s]);
         }
+
+        /// <summary>The pairs the unit's standing orders hold effectively on at its current status (WakeOn), refreshed without waking anything:
+        /// once on the first AI pass (WakeOnTransitions) and after every chip click / reset, so the next transition compares against what the click left.</summary>
+        static void WakeLearn(object unit, UnitW w)
+        {
+            try
+            {
+                var ls = CachedLaunchers(unit, w);
+                w.WakeOn.Clear();
+                foreach (var l in ls)
+                    foreach (var d in Domains)
+                    {
+                        if ((l.Domains & d) == 0) continue;
+                        if (EffectiveAt(unit, w, l, d, CurSt(unit))) w.WakeOn.Add(l.Index * 64 + d);
+                    }
+            }
+            catch (Exception e) { TraceLimited("wake-learn", 60f, "wake learn: " + e.Message); }
+        }
+
+        /// <summary>Release: a pair the standing orders turned on WITHOUT a click - the unit's weapons status moved (Tight -&gt; Free releases the AShM
+        /// chips) or a doctrine switch flipped (the Wpns tab, a parent doctrine) - wakes the unit's own engage decision for that domain exactly like
+        /// a chip click does (ClickDom / ClickUntil): the standing order is the player's order and must not wait on the game's stand-down
+        /// (trace 01:03: after the switch to Free the Burevestnik's URK-5 sat behind the in-flight torpedo and the pending SA-N-1 order until a
+        /// manual chip click). Player's units only; the beta game runs its own rule machinery (PropertyChanged) and stays untouched. The first
+        /// sight only learns the state: a mission load must not wake anything.</summary>
+        internal static void WakeOnTransitions(object unit, UnitW w)
+        {
+            if (!_legacy || !R.B(R.P(unit, "IsPlayerObject"))) return;
+            int f = UnityEngine.Time.frameCount;
+            if (w.WakeFrame == f) return;
+            w.WakeFrame = f;
+            int s = CurSt(unit);
+            int doc = 0;
+            for (int i = 0; i < 3; i++) if (ItemValue(unit, i)) doc |= 1 << i;
+            var ta = TightAirItem(unit);
+            if (ta != null && R.B(R.P(ta, "ResolvedValue"))) doc |= 8;
+            if (w.WakeSt < 0) { w.WakeSt = s; w.WakeDoc = doc; WakeLearn(unit, w); return; }   // the first pass learns the state: no wake
+            if (s == w.WakeSt && doc == w.WakeDoc) return;
+            string from = StNames[w.WakeSt] + (doc != w.WakeDoc ? " + the rules" : "");
+            w.WakeSt = s; w.WakeDoc = doc;
+            try
+            {
+                var ls = CachedLaunchers(unit, w);
+                var now = new HashSet<int>();
+                foreach (var l in ls)
+                    foreach (var d in Domains)
+                    {
+                        if ((l.Domains & d) == 0) continue;
+                        if (EffectiveAt(unit, w, l, d, s)) now.Add(l.Index * 64 + d);
+                    }
+                int wake = 0; var which = new System.Text.StringBuilder();
+                foreach (var key in now)
+                {
+                    if (w.WakeOn.Contains(key)) continue;
+                    Launcher l;
+                    if (!w.ByIndex.TryGetValue(key / 64, out l)) continue;
+                    if (wake > 0) which.Append(", ");
+                    which.Append(WpnTag(l.Name)).Append(" #").Append(l.Index).Append(string.IsNullOrEmpty(l.Loc) ? "" : " (" + l.Loc + ")").Append(" dom ").Append(key % 64);
+                    w.ClickDom[s] |= key % 64; w.ClickPairs[s].Add(key); wake++;
+                }
+                // the falling edge: the pairs the standing orders held on and the transition turned off are a Stop order for their launchers
+                // (the owner, 12.12: a chip gone off by any reason resets the attack orders and the intermediate states, the way the Stop button
+                // does) - otherwise the mounts the rules no longer admit stay engaging (trace 02:59: the torpedo tubes kept their auto tasks
+                // after the status moved back to Tight, and the RBU rockets after the chips were clicked off)
+                var offPairs = new List<KeyValuePair<Launcher, List<string>>>();
+                foreach (var key in w.WakeOn) if (!now.Contains(key))
+                {
+                    Launcher l;
+                    if (!w.ByIndex.TryGetValue(key / 64, out l)) continue;
+                    offPairs.Add(new KeyValuePair<Launcher, List<string>>(l, AmmoOfDom(l, key % 64)));
+                }
+                w.WakeOn.Clear(); foreach (var key in now) w.WakeOn.Add(key);
+                if (wake > 0)
+                {
+                    w.ClickUntil = MissionTime() + ClickGraceSec;
+                    Trace("wake: " + UidName(unit) + " " + which + " turned on by the standing orders at Weapons " + StNames[s] + " (from " + from + "): the unit's own decision wakes for " + ClickGraceSec.ToString("0") + " s");
+                }
+                if (offPairs.Count > 0) CeasePairs(unit, w, offPairs, "the standing orders at " + StNames[s] + " (from " + from + ")");
+            }
+            catch (Exception e) { TraceLimited("wake-tr", 60f, "wake on transitions: " + e.Message); }
+        }
+
         /// <summary>The status word of the game ("Free" / "Tight" / "Hold" as the mod's texts give it).</summary>
         static string StWord(int s) { return Loc.T("status." + StNames[s].ToLowerInvariant()); }
 
-        /// <summary>Tooltip text of a chip: what the unit does at its current weapons status, what the game's rules say (and which rules), the player's override, what a click does.</summary>
+        /// <summary>Tooltip text of a chip: what the unit does at its current weapons status, what the rules say (and which rules), the player's override, what a click does (release: the whole cycle and the reset in one line; beta: the next click, the reset when an override stands).</summary>
         public static string ChipTip(object unit, Launcher l, int d, string whom = null)
         {
             int di = Array.IndexOf(Domains, d);
@@ -999,30 +1296,43 @@ namespace AlternativeWeaponsControl
             int s = CurSt(unit);
             var st = State(unit, l, d);
             if (whom == null) whom = Loc.T("chip.thisLauncher");
-            bool on = (st & Chip.On) != 0, rules = (st & Chip.RuleOn) != 0, ov = (st & Chip.Ov) != 0;
-            var sb = new StringBuilder(Loc.F("chip2.head", Loc.T("dom." + di), Loc.T("domLong." + di), whom, StWord(s), Loc.T(on ? "chip2.auto" : "chip2.off")));
-            sb.Append('\n').Append(Loc.F("chip2.rules", Loc.T(rules ? "chip2.allow" : "chip2.forbid")));
-            if (_legacy)
+            bool on = (st & Chip.On) != 0, rules = (st & Chip.RuleOn) != 0, ov = (st & Chip.Ov) != 0, sd = (st & Chip.Sd) != 0, rsd = (st & Chip.RuleSd) != 0;
+            var sb = new StringBuilder(Loc.F("chip2.head", Loc.T("dom." + di), Loc.T("domLong." + di), whom, StWord(s), Loc.T(on ? "chip2.auto" : sd ? "chip2.sd" : "chip2.off")));
+            if (rsd) sb.Append('\n').Append(Loc.T("chip2.rulesSd"));   // the rules' own Tight self-defence (2.3.0): the yellow by the rules, no click behind it
+            else
             {
-                if (!rules && s == 2) sb.Append(' ').Append(Loc.T("chip2.legacyHold"));
-                else if (!rules)
+                sb.Append('\n').Append(Loc.F("chip2.rules", Loc.T(rules ? "chip2.allow" : "chip2.forbid")));
+                if (_legacy)
                 {
-                    var b = new List<int>();
-                    LegacyAllowed(unit, l, d, b);
-                    for (int i = 0; i < b.Count; i++) sb.Append(i > 0 ? ", " : " - ").Append(Loc.F("chip.orderItem", ItemLabels[b[i]]));
+                    if (!rules && s == 2) sb.Append(' ').Append(Loc.T("chip2.legacyHold"));
+                    else if (!rules)
+                    {
+                        var b = new List<int>();
+                        LegacyAllowed(unit, l, d, b);
+                        if (s == 1 && d == DAir)
+                        {
+                            var it = TightAirItem(unit);
+                            if (it != null && !R.B(R.P(it, "ResolvedValue"))) b.Add(ItTightAir);
+                        }
+                        for (int i = 0; i < b.Count; i++) sb.Append(i > 0 ? ", " : " - ").Append(Loc.F("chip.orderItem", ItemLabels[b[i]]));
+                    }
                 }
+                else if (RulesAvailable) sb.Append(rules ? (s == 2 ? RuleRefs(unit, l, d, true) : "") : RuleRefs(unit, l, d, false));
             }
-            else if (RulesAvailable) sb.Append(rules ? (s == 2 ? RuleRefs(unit, l, d, true) : "") : RuleRefs(unit, l, d, false));
             if (ov) sb.Append('\n').Append(Loc.F("chip2.ov", StWord(s)));
-            sb.Append('\n').Append(_legacy && s == 2 && !on ? Loc.T("chip2.legacyNoOn") : Loc.F(on ? "chip2.clickOff" : "chip2.clickOn", StWord(s)));
-            if (ov) sb.Append('\n').Append(Loc.T("chip2.rmb"));
+            if (_legacy) sb.Append('\n').Append(Loc.T("chip2.cycleRel"));   // release: the whole three-phase left-click cycle and the right-click reset in one line - the owner asked for the scheme in the hint (2.3.4)
+            else
+            {
+                sb.Append('\n').Append(Loc.F(on ? "chip2.clickOff" : "chip2.clickOn", StWord(s)));   // beta: the clicks work differently there (two-phase, its own rules) - the hint names the next click again, the owner reverted the 2.3.4 scheme line
+                if (ov) sb.Append('\n').Append(Loc.T("chip2.rmb"));
+            }
             if (!_legacy) sb.Append(RulesNote(unit, l, d));
             return sb.ToString();
         }
 
         // ------------------------------------------------------------------ the mission save
 
-        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", OvKey = "AlternativeWeaponsControl_ChipOverrides", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", TightAirKey = "AlternativeWeaponsControl_TightHostileAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
+        const string SaveKey = "AlternativeWeaponsControl_WeaponAuto", OvKey = "AlternativeWeaponsControl_ChipOverrides", SdKey = "AlternativeWeaponsControl_ChipSelfDefence", FreeAirKey = "AlternativeWeaponsControl_FreeUnknownAir", TightAirKey = "AlternativeWeaponsControl_TightHostileAir", EmconKey = "AlternativeWeaponsControl_StrictEmcon", EmconOffKey = "AlternativeWeaponsControl_StrictEmconRadars", MaxTurnsKey = "AlternativeWeaponsControl_MaxTurns", MaxTurnsLevelKey = "AlternativeWeaponsControl_MaxTurnsLevel";
 
         static void UnitSavePostfix(object __instance, object ini, string sectionName)
         {
@@ -1052,6 +1362,15 @@ namespace AlternativeWeaponsControl
                     }
                     R.Call(ini, "writeValue", sectionName, OvKey, sb.ToString());
                 }
+                if (UnitsW.TryGetValue(__instance, out w) && _legacy)
+                {
+                    // the self-defence chips (release): their own value, so a save of this version stays readable by the older ones (they ignore an unknown key)
+                    var sb = new StringBuilder();
+                    for (int st = 0; st < 3; st++)
+                        foreach (var kv in w.OvSd[st])
+                            sb.Append(sb.Length > 0 ? "," : "").Append(st).Append(':').Append(kv.Key).Append(':').Append(kv.Value);
+                    if (sb.Length > 0) R.Call(ini, "writeValue", sectionName, SdKey, sb.ToString());
+                }
             }
             catch (Exception e) { Trace("weapons save: " + e.Message); }
             SavePins(__instance, ini, sectionName);
@@ -1075,7 +1394,7 @@ namespace AlternativeWeaponsControl
                 { var ta = R.Call(ini, "readValue", sectionName, TightAirKey, "", false) as string; if (ta == "1" || ta == "0") { var wl = W(__instance); wl.TightAirSet = ta == "1" ? 1 : 0; wl.DocFrame = -1; } }
                 if ((R.Call(ini, "readValue", sectionName, EmconKey, "", false) as string) == "1") { var uw = W(__instance); uw.StrictEmcon = true; _trimAny = true; var rs = R.Call(ini, "readValue", sectionName, EmconOffKey, "", false) as string; if (!string.IsNullOrEmpty(rs)) foreach (var part in rs.Split(',')) { int ix; if (int.TryParse(part, out ix)) uw.EmconOff.Add(ix); } }
                 var w = W(__instance);
-                for (int st = 0; st < 3; st++) { w.OvOn[st].Clear(); w.OvOff[st].Clear(); }
+                for (int st = 0; st < 3; st++) { w.OvOn[st].Clear(); w.OvOff[st].Clear(); w.OvSd[st].Clear(); }
                 var s = R.Call(ini, "readValue", sectionName, OvKey, "", false) as string;
                 if (!string.IsNullOrEmpty(s))
                 {
@@ -1101,9 +1420,24 @@ namespace AlternativeWeaponsControl
                             if (kv.Length == 2 && int.TryParse(kv[0], out i) && int.TryParse(kv[1], out m) && (m & DAll) != 0) for (int st = 0; st < 3; st++) w.OvOff[st][i] = m & DAll;
                         }
                 }
-                int n = 0, non = 0;
-                for (int st = 0; st < 3; st++) { n += w.OvOn[st].Count + w.OvOff[st].Count; non += w.OvOn[st].Count; }
-                w.OvCount = n; w.OvOnCount = non; w.OvVersion++;
+                // the self-defence chips (release): their own value of this and later versions, an older one ignores it
+                var sdv = R.Call(ini, "readValue", sectionName, SdKey, "", false) as string;
+                if (!string.IsNullOrEmpty(sdv))
+                    foreach (var part in sdv.Split(','))
+                    {
+                        var kv = part.Split(':');
+                        int st, i, m;
+                        if (kv.Length != 3 || !int.TryParse(kv[0], out st) || st < 0 || st > 2 || !int.TryParse(kv[1], out i) || !int.TryParse(kv[2], out m)) continue;
+                        m &= DAll;
+                        if (m != 0) w.OvSd[st][i] = m;
+                    }
+                // saves of 2.2.0 - 2.3.0 (the SetOv slip): a self-defence pair sat in OvOn as well - the sd bit wins, its on bit goes
+                for (int st = 0; st < 3; st++)
+                    foreach (var kv in w.OvSd[st]) SetMask(w.OvOn[st], kv.Key, kv.Value, false);
+                int n = 0, non = 0, nsd = 0;
+                for (int st = 0; st < 3; st++) { n += w.OvOn[st].Count + w.OvOff[st].Count + w.OvSd[st].Count; non += w.OvOn[st].Count; nsd += w.OvSd[st].Count; }
+                w.OvCount = n; w.OvOnCount = non; w.OvSdCount = nsd; w.OvVersion++;
+                w.OnSetVersion = -1;   // SdAmmo is rebuilt with the On sets on the next use
                 w.SnapInit = false;
                 if (n > 0 && (object)Active != null) Active.Verbose("weapons: " + n + " chip override(s) loaded for " + UidName(__instance));
             }

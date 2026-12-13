@@ -9,14 +9,14 @@ Adds a new [b]Weapons[/b] tab in the Unit Status window of your units, and a set
 [olist]
 [*][b]All launchers at a glance[/b], by kind (SAM, anti-ship, land attack, ASW, guns, CIWS), launchers of the same system in one row (×N), opened to every launcher and ammunition type. Groups with several ammunition types have an ammunition selector with its own switches and Cease fire; section titles have common Fire / Stop / Reload.
 State of each launcher and its current target, ammunition left, fire-control channels of the directors, links to the reference.
-Drag a group title (SAM, GUNS, …) to reorder the groups.
+Drag a group title to reorder the groups.
 [*][b]Ground vehicles, land installations, aircraft and helicopters[/b] get the tab too.
 [*][b]Fire orders[/b] for a group, an ammunition or one launcher: pick the target on the map, salvo and launch options, cease fire, reload. A launcher given its own target fires at it and waits while it is busy or no fire-control channel is free. Kept in saved games.
-[*][b]Automatic use[/b] per launcher and target domain (aircraft, missiles, surface, submarines, land) - e.g. keep the long-range SAMs for aircraft. The dot of a switch shows whether the launcher fires by itself at the current Free / Tight / Hold; a click turns it on or off for this unit, a right click gives it back to the Standing Orders. Attacks no longer allowed are stopped; your own orders are never restricted.
+[*][b]Automatic use[/b] per launcher and target domain (aircraft, missiles, surface, submarines, land) - e.g. keep the long-range SAMs for aircraft. The dot of a switch shows what the launcher does at the current Free / Tight / Hold: automatic fire (green), self-defence only (yellow) or nothing (empty); a click cycles on -> self-defence -> off -> on for this unit, a right click gives it back to the Standing Orders. Attacks no longer allowed are stopped; your own orders are never restricted. Self-defence (release game): the launcher fires at the unit's threats and attackers only - the weapons in flight at it, an aircraft heading at it within 10 nm, the ship attacking it; what vanilla Weapons Tight does, per launcher, also at Free and Hold.
 [*][b]Weapons status[/b] (Free / Tight / Hold) with "On Tight: engage hostile aircraft" and "On Free: engage unidentified aircraft" (fast aircraft heading towards the ship within 20 nm) at the top of the tab.
 [*][b]Strict EMCON[/b] next to Free / Tight / Hold: the unit's radars stay off, even to engage a target. Radar directors that serve only guns work as silent optical ones.
 [*][b]Launcher statuses[/b] also tell "Assessing n%", "Waiting for sensor", "Sensor inoperable" and "Target too close". Guns, RBU and bombs do not show "Sensors Offline".
-[*][b]Aircraft:[/b] "Max-rate turns" button (beta game only) (menu of minimum speed, G meter): tight turns with all the load factor the aircraft has. Aircraft with missiles off chase and shoot with their cannon; the AI no longer wipes your waiting orders.
+[*][b]Aircraft:[/b] "Max-rate turns" button (beta game only) (menu of minimum speed, G meter): tight turns with all the load factor the aircraft has.
 [/olist]
 
 [h3]Engagement Rules (beta game)[/h3]
@@ -73,15 +73,15 @@ Drag a group title (SAM, GUNS, …) to reorder the groups.
 [list]
 [*]Supports Sea Power version 0.9.3 and newer.
 [*]Loaders: RATS Keel or Anchor Chain.
-[*]Compatible with the WW2 mod; it is recommended to use that mod without its optional dll.
+[*]Compatible with the WW2 mod; use that mod without its optional dll.
 [*]Can be switched on/off in the game's Mods menu.
 [/list]
 [h1]Install[/h1]
 [olist]
-[*]Subscribe to [url=https://steamcommunity.com/workshop/filedetails/?id=3835527459]RATS Keel[/url] or [url=https://steamcommunity.com/workshop/filedetails/?id=3380210757]Anchor Chain[/url] and follow instructions on mods page.
+[*]Subscribe to [url=https://steamcommunity.com/workshop/filedetails/?id=3835527459]RATS Keel[/url] or [url=https://steamcommunity.com/workshop/filedetails/?id=3380210757]Anchor Chain[/url] and follow its instructions.
 [*]Subscribe to this mod.
 [*]Start [b]Sea Power[/b].
-[*]Enable mod in game's [b]Mod Manager[/b] and press [b]Apply[/b] button.
+[*]Enable mod in game's [b]Mod Manager[/b] and press [b]Apply[/b].
 [/olist]
 
 [h1]Usage[/h1]

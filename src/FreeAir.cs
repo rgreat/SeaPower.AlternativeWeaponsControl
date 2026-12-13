@@ -24,6 +24,8 @@ namespace AlternativeWeaponsControl
 
         // Debug: what the AI of one of the player's units may engage (the game's possible targets with their priorities), traced when it changes
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]> _tgtSig = new System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]>();
+        // the same for the hostile-side vessels' fixed update ticks (a separate table: one line of a unit must not reset the other's dedup)
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]> _tickSig = new System.Runtime.CompilerServices.ConditionalWeakTable<object, string[]>();
         /// <summary>Debug: the unit's engage tasks as the aircraft AI of the game sees them: ammunition type, the player's (P) or the automatic (A) one, distance to the target and the reach of the ammunition
         /// (nm, rounded to 5), whether the task is beyond the shot range (the aircraft is then sent towards the target), and whether the game has a move-to-engage task for the unit.</summary>
         static string AirTaskDetail(object unit)
@@ -66,7 +68,8 @@ namespace AlternativeWeaponsControl
             try
             {
                 var unit = R.F(ai, "_baseObject");
-                if (unit == null || !R.B(R.P(unit, "IsPlayerObject"))) return;
+                if (unit == null) return;
+                if (!R.B(R.P(unit, "IsPlayerObject"))) { TraceAiTargets(ai, unit); return; }   // a unit of the other side: the same picture with the game's own admission gates
                 var dict = R.F(ai, "_possibleTargetsWithPriorities") as IDictionary;
                 var sb = new System.Text.StringBuilder(); var sg = new System.Text.StringBuilder();
                 sb.Append(R.S(R.F(unit, "_weaponStatus"))).Append(" |"); sg.Append(sb.ToString());
@@ -97,6 +100,31 @@ namespace AlternativeWeaponsControl
                     catch { }
                     sb.Append(ex); sg.Append(ex);
                 }
+                else
+                {
+                    // a ship or a submarine: how many contacts the AI's search sees and how many of them are hostile on the plot
+                    // (what Tight admits - a chip on against the domain, or the doctrine aircraft - and what Hold admits with a chip on at Hold)
+                    string ex = "";
+                    try
+                    {
+                        var lst = R.F(ai, "_processedObjects") as IList;
+                        int n = 0, host = 0;
+                        if (lst != null)
+                        {
+                            var tf = R.V(unit, "_taskforce");
+                            foreach (var o in lst)
+                            {
+                                if (o == null || !R.B(R.Call(o, "isUnit"))) continue;
+                                n++;
+                                var mv = R.Call(o, "GetMapVehicle", tf);
+                                if (mv != null && (R.Call(mv, "CurrentRelationship") ?? "").ToString() == "Hostile") host++;
+                            }
+                        }
+                        ex = " proc=" + n + " host=" + host + " tasks=" + R.I(R.P(R.F(unit, "_currentEngageTasks"), "Count")) + " |";
+                    }
+                    catch { }
+                    sb.Append(ex); sg.Append(ex);
+                }
                 var up = (Vector3)R.V(R.V(unit, "transform"), "position");
                 if (dict != null)
                     foreach (DictionaryEntry de in dict)
@@ -117,6 +145,141 @@ namespace AlternativeWeaponsControl
             catch { }
         }
 
+        // ------------------------------------------------------------------ debug: the other side's vessels
+        // Why an AI vessel of the enemy is or is not engaging. The game's admission of the search (AI.GetPossibleTargetsList) for a non-player vessel:
+        // a candidate passes when the taskforces are hostile, the doctrine "Auto attack surface" is on (a surface target), and - at every status other
+        // than Free - it is a threat within 10 nm, for ShipsOnWeaponsTightCanEngageHostileAircraft answers false to the other side always (it wants
+        // IsPlayerObject). The mod's TightAdmit postfix restores the return fire there: an identified hostile within the same 10 nm that is attacking
+        // the unit right now (atk=Y) is admitted at Tight. Traced when the line changes, like the player's "ai targets" line.
+
+        static MethodInfo _miIdent; static bool _identLooked;
+        static FieldInfo _fiPlayerTf; static bool _playerTfLooked;
+
+        /// <summary>The player's taskforce (SeaPower.Globals._playerTaskforce).</summary>
+        static object PlayerTaskforce()
+        {
+            if (!_playerTfLooked)
+            {
+                _playerTfLooked = true;
+                try { _fiPlayerTf = GameAssemblyStatic().GetType("SeaPower.Globals").GetField("_playerTaskforce", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic); } catch { }
+            }
+            return _fiPlayerTf == null ? null : _fiPlayerTf.GetValue(null);
+        }
+
+        /// <summary>The taskforce is hostile to the player's one (the other side; neutral and friendly AI vessels are not traced).</summary>
+        static bool HostileToPlayer(object tf)
+        {
+            var ptf = PlayerTaskforce();
+            return tf != null && ptf != null && !ReferenceEquals(tf, ptf) && (R.Call(tf, "RelationshipTo", ptf) ?? "").ToString() == "Hostile";
+        }
+
+        /// <summary>AI.IdentifiedAsHostile(mapVehicle): the contact is identified as hostile on the unit's own plot.</summary>
+        static bool IdentifiedAsHostileOf(object ai, object mapVehicle)
+        {
+            if (mapVehicle == null) return false;
+            if (!_identLooked) { _identLooked = true; _miIdent = ai.GetType().GetMethod("IdentifiedAsHostile", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
+            if (_miIdent == null) return false;
+            try { return R.B(_miIdent.Invoke(ai, new[] { mapVehicle })); } catch { return false; }
+        }
+
+        static string MissionTypeOf(object ai)
+        {
+            try { var rp = R.P(ai, "CurrentMissionType"); return rp == null ? "?" : Convert.ToInt32(R.P(rp, "Value")).ToString(); } catch { return "?"; }
+        }
+
+        static float NmBetween(object a, object b)
+        {
+            var ac = a as Component; var bc = b as Component;
+            if (ac == null || bc == null) return -1f;
+            return (ac.transform.position - bc.transform.position).magnitude * 0.036285132f;
+        }
+
+        /// <summary>Debug: the same picture for a vessel of the other side, with the gates of the game's admission: the contacts (proc), those hostile on the
+        /// plot (host), the incoming threats (thr - at Tight a threat within 10 nm is all a non-player vessel is admitted by the game; the mod's attacker
+        /// admission adds the contact that attacks the unit), the doctrine "Auto attack surface" (aas), the mission type filter (mt, 0 = none), the engage
+        /// tasks, the per-candidate gates (rel = the true relation of the taskforces, id = identified as hostile on the plot, thr = an incoming threat,
+        /// in10 = within the 10 nm threat window, atk = the contact is attacking the unit right now) and the target list.</summary>
+        static void TraceAiTargets(object ai, object unit)
+        {
+            try
+            {
+                if (!R.Is(unit, _tVessel) || !HostileToPlayer(R.V(unit, "_taskforce"))) return;
+                var tf = R.V(unit, "_taskforce");
+                var threats = R.F(unit, "_threats") as IList;
+                int thr = threats == null ? 0 : threats.Count;
+                var doc = R.P(R.P(unit, "TacticalDoctrine"), "AutoAttackSurface");
+                var list = R.F(ai, "_processedObjects") as IList;
+                var up = ((Component)unit).transform.position;
+                int det = 0, host = 0, shown = 0;
+                var cands = new System.Text.StringBuilder();
+                if (list != null)
+                    foreach (var o in list)
+                    {
+                        if (o == null || !R.B(R.Call(o, "isUnit"))) continue;
+                        det++;
+                        var mv = R.Call(o, "GetMapVehicle", tf);
+                        if (mv != null && (R.Call(mv, "CurrentRelationship") ?? "").ToString() == "Hostile") host++;
+                        if (shown >= 4) continue;
+                        shown++;
+                        var otf = R.V(o, "_taskforce");
+                        string rel = otf == null || tf == null ? "?" : (R.Call(tf, "RelationshipTo", otf) ?? "").ToString();
+                        float nm = NmBetween(unit, o);
+                        cands.Append(' ').Append(UidName(o)).Append(" rel=").Append(rel)
+                             .Append(" id=").Append(mv == null ? "?" : IdentifiedAsHostileOf(ai, mv) ? "Y" : "N")
+                             .Append(" thr=").Append(threats != null && threats.Contains(o) ? "Y" : "N")
+                             .Append(" in10=").Append(nm >= 0f && nm <= 10.001f ? "Y" : "N")
+                             .Append(" atk=").Append(IsAttacking(o, unit) ? "Y" : "N").Append(' ').Append(nm.ToString("0")).Append("nm;");
+                    }
+                var sb = new System.Text.StringBuilder(); var sg = new System.Text.StringBuilder();
+                sb.Append(R.S(R.F(unit, "_weaponStatus"))).Append(" |"); sg.Append(sb.ToString());
+                string ex = " proc=" + det + " host=" + host + " thr=" + thr + (thr > 0 ? "(" + UidName(threats[0]) + ")" : "")
+                          + " aas=" + R.B(R.P(doc, "ResolvedValue")) + " mt=" + MissionTypeOf(ai)
+                          + " tasks=" + R.I(R.P(R.F(unit, "_currentEngageTasks"), "Count")) + " |" + cands;
+                sb.Append(ex); sg.Append(ex);
+                var dict = R.F(ai, "_possibleTargetsWithPriorities") as IDictionary;
+                if (dict != null)
+                    foreach (DictionaryEntry de in dict)
+                    {
+                        var o = de.Key; var oc = o as Component;
+                        sg.Append(' ').Append(UidName(o)).Append(" p").Append(de.Value);
+                        sb.Append(' ').Append(UidName(o)).Append(" p").Append(de.Value);
+                        if (oc != null) sb.Append(' ').Append(((oc.transform.position - up).magnitude * 0.036285132f).ToString("0")).Append("nm");
+                        sb.Append(';');
+                    }
+                var sig = "side|" + sg;
+                string[] last;
+                if (!_tgtSig.TryGetValue(ai, out last)) { last = new string[1]; _tgtSig.Add(ai, last); }
+                if (last[0] == sig) return;
+                last[0] = sig;
+                Trace("ai side " + UidName(unit) + ": " + sb);
+            }
+            catch { }
+        }
+
+        /// <summary>Debug: the AI's fixed update of a hostile-side vessel - proves the AI itself is alive and shows why the "ai side" line may stay silent:
+        /// the search does not run at Weapons Hold (without a Hold chip the game returns there) or with no usable ammunition at all.</summary>
+        static void AiTickPostfix(object __instance)
+        {
+            try
+            {
+                if (!_debug) return;
+                var unit = R.F(__instance, "_baseObject");
+                if (unit == null || R.B(R.P(unit, "IsPlayerObject")) || !R.Is(unit, _tVessel) || !HostileToPlayer(R.V(unit, "_taskforce"))) return;
+                int ammo = 0;
+                var ammoDict = R.P(unit, "AmmunitionAmountDictionary") as IDictionary;
+                if (ammoDict != null) foreach (DictionaryEntry de in ammoDict) if (de.Value is int && (int)de.Value > 0) ammo++;
+                string st = R.S(R.F(unit, "_weaponStatus"));
+                int tasks = R.I(R.P(R.F(unit, "_currentEngageTasks"), "Count"));
+                var sig = "tick|" + st + "|" + ammo + "|" + tasks;
+                string[] last;
+                if (!_tickSig.TryGetValue(__instance, out last)) { last = new string[1]; _tickSig.Add(__instance, last); }
+                if (last[0] == sig) return;
+                last[0] = sig;
+                Trace("ai tick " + UidName(unit) + ": " + st + " | ammo=" + ammo + " tasks=" + tasks);
+            }
+            catch { }
+        }
+
         /// <summary>
         /// The game's AI (GetPossibleTargetsList) takes a unit for a target only if the contact is hostile on the plot (IdentifiedAsHostile) AND its true taskforce is
         /// hostile to the ship's (RelationshipTo): a neutral airliner the player marked hostile is passed by - the AI uses what the player cannot know. For the player's
@@ -125,16 +288,38 @@ namespace AlternativeWeaponsControl
         /// <summary>AutoEngageRules.UnitMayAutoEngage: do the unit's rules let it engage the contact by itself in its weapon status?</summary>
         static bool IsFreeStatus(object unit) { var ws = R.F(unit, "_weaponStatus"); return ws != null && ws.ToString() == "Free"; }
 
-        /// <summary>Release game (doctrine switches): Free - every contact, a surface one only with AutoAttackSurface; Tight - aircraft and helicopters with "On Tight: engage hostile aircraft"; Hold - none.</summary>
+        /// <summary>Release game (doctrine switches): Free - every contact, a surface one only with AutoAttackSurface; Tight - aircraft and helicopters with "On Tight: engage
+        /// hostile aircraft", and the contacts of any domain a chip is on against at Tight (the same admission the target search uses), plus the contacts in self-defence -
+        /// the player's chips, and since 2.3.0 the rules' own Tight self-defence - when the contact is a threat of the unit (its weapons in flight at it, an aircraft heading
+        /// at it, the ship attacking it); Hold - the contacts of the domains a chip is on against at Hold (the search gates of the mod let the unit look for targets then),
+        /// the self-defence ones by the same threat test.</summary>
         static bool LegacyMayEngage(object unit, object target)
         {
             var ws = R.F(unit, "_weaponStatus");
             string st = ws == null ? null : ws.ToString();
             bool air = R.B(R.P(target, "IsAirUnit"));
             if (st == "Free") return air || ItemValue(unit, 0);
-            if (st != "Tight") return false;
-            var it = TightAirItem(unit);
-            return it != null && R.B(R.P(it, "ResolvedValue")) && (R.Is(target, _tAircraft) || R.Is(target, _tHelicopter));
+            int s = StIdx(st);
+            if (s == 1)
+            {
+                var it = TightAirItem(unit);
+                if (it != null && R.B(R.P(it, "ResolvedValue")) && (R.Is(target, _tAircraft) || R.Is(target, _tHelicopter))) return true;
+            }
+            if (s == 1 || s == 2)
+            {
+                if (ChipAdmitsDomain(unit, target, s)) return true;
+                UnitW w;
+                if (UnitsW.TryGetValue(unit, out w))
+                {
+                    int d = TargetDomain(target);
+                    if (d != 0)
+                    {
+                        if (s == 1 && (RuleSdDomMask(unit, w, s) & d) != 0) return IsThreatFor(unit, target);   // the rules' own Tight self-defence (2.3.0): the same threat test
+                        if (w.OvSd[s].Count > 0) foreach (var kv in w.OvSd[s]) if ((kv.Value & d) != 0) return IsThreatFor(unit, target);
+                    }
+                }
+            }
+            return false;
         }
 
         static bool MayAutoEngage(object unit, object target)

@@ -47,7 +47,7 @@ namespace AlternativeWeaponsControl
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
         internal ConfigEntry<string> _secOrder;
         internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _dualRole, _ammoFixAcc, _ammoFixPower, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
+        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _autoRepeat, _dualRole, _ammoFixAcc, _ammoFixPower, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -148,6 +148,17 @@ namespace AlternativeWeaponsControl
         static readonly Dictionary<string, float> _traceAt = new Dictionary<string, float>();
         static void TraceLimited(string key, float sec, string msg) { if (TraceDue(key, sec)) Trace(msg); }
 
+        // An always-on log line (the BepInEx log, LogOutput.log), rate limited by key: the fire-control diagnostics that must be readable without the debug switch.
+        static readonly Dictionary<string, float> _logAt = new Dictionary<string, float>();
+        static void TraceLog(string key, float sec, string msg)
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup, last;
+            if (_logAt.TryGetValue(key, out last) && now - last < sec) return;
+            if (_logAt.Count > 500) _logAt.Clear();
+            _logAt[key] = now;
+            Say("[AWC] " + Neutral(msg));
+        }
+
         /// <summary>True (and the key is stamped) when a limited trace line with this key is due: ask it BEFORE building the message of a line in a hot path.</summary>
         static bool TraceDue(string key, float sec)
         {
@@ -239,6 +250,11 @@ namespace AlternativeWeaponsControl
                 "A right click on a target with your own ship, submarine or ground unit selected: the missiles keep firing at it until it is destroyed, the way the guns do. " +
                 "The game orders one salvo (one missile) and the order is over. Here the next missile goes when the earlier ones are gone (a missile in flight at the target is waited for) " +
                 "and the target is alive; it ends on Cease fire, with a new click, or when no missile could be given the order for a minute. Off = as in the game.");
+            _autoRepeat = Cfg.Bind("Fire", "AutoMissilesUntilDestroyed", true,
+                "The automatic missile engagements of your ships, submarines and ground units keep going like the guns' own: the unit fires the next missile at the target it has engaged by itself " +
+                "while the target is alive and ammunition is left. The game's AI orders one salvo and then waits (its damage assessment counts a missile that misses and flies on for minutes, " +
+                "so the fire can stall after the first shot). Weapons Tight and Hold are respected: the continuation goes on there only where the Standing Orders or a chip switched on allows the launcher. " +
+                "Anti-ship, land attack and ASW missiles; the player's units only. Off = as in the game.");
             _dualRole = Cfg.Bind("Fire", "DualRoleRulesPerTarget", true,
                 "A missile with two roles (e.g. URK-5: anti-ship, and anti-submarine as its second role) belongs to one weapon class in the Standing Orders: the class of its first role. Against targets of its second role no rule can apply, so it never fires at them by itself. Here it also belongs to the class of its second role: against surface ships it follows the anti-ship missile rules, against submarines the ASW missile rules. Off = as in the game.");
             _loadAnim = Cfg.Bind("Ships", "LoadAnimationFix", true,
@@ -339,11 +355,9 @@ namespace AlternativeWeaponsControl
                 "Minimum firing solution with an optical director: the solution (how well the gun has locked on the target's course and speed, shown as Solution % of the gun, 0..1) never falls below this level and starts from it, so the guns hit sooner after they open fire and wait for splashes less. This is a multiplier of the director's own minimum (the sensor ini key FCMinSolution); 1 = as the director is.");
             _minSolRadar = Cfg.Bind("Guns", "RadarDirectorMinSolution", 1f,
                 "Minimum firing solution with a radar director: the solution (how well the gun has locked on the target's course and speed, shown as Solution % of the gun, 0..1) never falls below this level and starts from it, so the guns hit sooner after they open fire and wait for splashes less. This is a multiplier of the director's own minimum (the sensor ini key FCMinSolution); 1 = as the director is.");
-            // the old single switch (Guns/AmmunitionFix, up to 2.1.0) seeds both new ones: its value is the default while the new keys are not in the file yet
-            bool? oldFix = OldAmmunitionFixSwitch();
-            _ammoFixAcc = Cfg.Bind("Guns", "AmmunitionFixAccuracy", oldFix ?? false,
+            _ammoFixAcc = Cfg.Bind("Guns", "AmmunitionFixAccuracy", false,
                 "The accuracy (circular error probable) of gun ammunition is taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the Accuracy column of the table; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own accuracy. The power column and its switch are separate. Applied to ammunition loaded after Apply (a mission start).");
-            _ammoFixPower = Cfg.Bind("Guns", "AmmunitionFixPower", oldFix ?? false,
+            _ammoFixPower = Cfg.Bind("Guns", "AmmunitionFixPower", false,
                 "The warhead power of gun ammunition is taken from the author's pack (ammunition_fix.txt in the mod folder) and from the values you set in the Power column of the table; any other gun ammunition of the game can be added to the table, or a row removed. Off = the game's own power. The accuracy column and its switch are separate. Applied to ammunition loaded after Apply (a mission start).");
             _soMenu = Cfg.Bind("Debug", "StandingOrdersInMainMenu", false,
                 "A Standing Orders button in the main menu, after Alternative Mods: the game's Standing Orders screen for your global Standing Orders, the ones every new mission starts with (saved with the screen's own Save button). Without a mission there are no formations and units: only the global tab.");
@@ -352,7 +366,7 @@ namespace AlternativeWeaponsControl
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
             Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFixAcc); Entries.Add(_ammoFixPower); Entries.Add(_debugEntry); Entries.Add(_language);
-            Entries.Add(_clickRepeat); Entries.Add(_noTopUp); Entries.Add(_dualRole);
+            Entries.Add(_clickRepeat); Entries.Add(_noTopUp); Entries.Add(_dualRole); Entries.Add(_autoRepeat);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
             foreach (var en in Entries) Loc.Register("help." + en.Definition.Section + "/" + en.Definition.Key, en.Description == null ? "" : en.Description.Description);

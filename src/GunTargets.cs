@@ -29,10 +29,32 @@ namespace AlternativeWeaponsControl
             const BindingFlags inst = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             _tGunExact = asm.GetType("SeaPower.WeaponSystemGun");
             var cf = _tObjectBase == null ? null : _tObjectBase.GetMethod("CeaseFire", inst | BindingFlags.DeclaredOnly);
-            if (cf != null) harmony.Patch(cf, postfix: Hm("GunMemCeasePostfix")); else Trace("ObjectBase.CeaseFire not found: the remembered targets are not cleared by Cease fire");
+            if (cf != null) { harmony.Patch(cf, postfix: Hm("GunMemCeasePostfix")); harmony.Patch(cf, postfix: Hm("CeaseStopPostfix")); } else Trace("ObjectBase.CeaseFire not found: the remembered targets are not cleared by Cease fire");
         }
 
         static void GunMemCeasePostfix(object __instance) { if (__instance != null) { Trace("CeaseFire of " + UidName(__instance)); GunMems.Remove(__instance); GunSeen.Remove(__instance); ClickedAir.Remove(__instance); } }
+
+        /// <summary>The game's Cease fire (the unit's Stop button, and the status drops that clear the targets) removes the unit's
+        /// orders but the mounts that had TAKEN theirs keep engaging: trace 03:22 - the owner pressed Stop on [1001] and [1002],
+        /// the mounts sat on ("стоп не сработал"); trace 02:55 - four presses were needed, the RBU stopped only after the chips
+        /// went off. The Stop core (CeasePairs) runs here too, over EVERY launcher with its FULL ammunition (the multi-ammunition
+        /// _ammoForEngage check passes trivially), so the button drops the busy mounts to idle the way the tab's Stop does.
+        /// Release only, the player's vessels only; CeasePairs always traces ("chip off stop (the cease fire button)").</summary>
+        static void CeaseStopPostfix(object __instance)
+        {
+            if (!_legacy || __instance == null) return;
+            var uo = __instance as UnityEngine.Object;
+            if (uo != null && !uo) return;
+            try
+            {
+                if (!R.B(R.P(__instance, "IsPlayerObject")) || !R.Is(__instance, _tVessel)) return;
+                var w = W(__instance);
+                var reqs = new List<KeyValuePair<Launcher, List<string>>>();
+                foreach (var l in CachedLaunchers(__instance, w)) reqs.Add(new KeyValuePair<Launcher, List<string>>(l, new List<string>(l.Ammo)));
+                if (reqs.Count > 0) CeasePairs(__instance, w, reqs, "the cease fire button");
+            }
+            catch (Exception e) { Trace("cease fire stop: " + e.Message); }
+        }
 
         /// <summary>Cease fire of the tab for these ammunition: forget the unit's remembered targets of it.</summary>
         internal static void ForgetTargets(object unit, ICollection<string> ammo)
@@ -121,7 +143,8 @@ namespace AlternativeWeaponsControl
                 foreach (var l in ls)
                 {
                     var g = l.Ws;
-                    if (!IsPlainGun(g) || Offline(g) || (l.Domains & d) == 0 || !EffectiveAt(unit, w, l, d, s)) continue;
+                    int pm = Ov(w, s, l.Index, d);
+                    if (!IsPlainGun(g) || Offline(g) || (l.Domains & d) == 0 || (!EffectiveAt(unit, w, l, d, s) && !(pm == 2 || (pm == 0 && RulesSd(unit, l, d, s))))) continue;   // a self-defence gun (the player's or the rules') traces too
                     bool exec = R.B(R.F(g, "_executingEngageTask"));
                     double since = MissionTime() - Convert.ToDouble(R.F(g, "_deviationCheckTime"));
                     if (exec && since < 20) continue;

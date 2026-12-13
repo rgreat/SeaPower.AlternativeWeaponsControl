@@ -30,6 +30,7 @@ namespace AlternativeWeaponsControl
                                          Line2 = Color.FromRgb(47, 52, 60), Text = Color.FromRgb(230, 232, 235), Dim = Color.FromRgb(150, 156, 162),
                                          Dim2 = Color.FromRgb(127, 134, 142), Sub = Color.FromRgb(194, 199, 204), Ammo = Color.FromRgb(27, 30, 35),
                                          Badge = Color.FromRgb(58, 65, 75), Ok = Color.FromRgb(79, 191, 138), Amber = Color.FromRgb(217, 164, 65),
+                                         Sd = Color.FromRgb(237, 224, 74),   // the self-defence chip: the same yellow the Standing Orders panel uses for Weapons Tight (the game's own self-defence status)
                                          Red = Color.FromRgb(224, 103, 90), Grey = Color.FromRgb(138, 144, 153), Ring = Color.FromRgb(107, 116, 128),
                                          Engage = Color.FromRgb(79, 179, 217), Sel = Color.FromRgb(58, 111, 134), FireBg = Color.FromRgb(51, 64, 42),
                                          FireLine = Color.FromRgb(91, 106, 74), FireText = Color.FromRgb(223, 233, 207), FireHover = Color.FromRgb(70, 88, 56),
@@ -54,11 +55,17 @@ namespace AlternativeWeaponsControl
 
         sealed class ChipUI
         {
-            public Grid G; public Ellipse Outer, OuterR, Dot, DotL; public TextBlock None; public int Domain; public float Size; public bool Painted; public Chip Last; public bool Locked; public int TipStamp = int.MinValue;
+            public Grid G; public Ellipse Outer, OuterR, Dot, DotL, DotR; public TextBlock None; public int Domain; public float Size; public bool Painted; public Chip Last; public bool Locked; public int TipStamp = int.MinValue;
         }
 
         sealed class MemberRow { public Launcher L; public TextBlock State; public StackPanel Fc; public string FcSig; public StockUI Stock; public Ellipse Dot; public ChipUI[] Chips; public Grid G; public List<string> Ids; }
         sealed class AmmoCardUI { public string Id; public Grid G; public Border B; public Ellipse Dot; }
+        /// <summary>The characteristics part of an ammunition line (FillSpecs): Refresh rebuilds it when the ammunition data version has moved.</summary>
+        sealed class SpecLineUI { public Border Clip; public string Id; public float Size; public int Ver; }
+        /// <summary>Bumped by every Apply of the settings window (AmmoCommit): the ammunition lines' characteristics and hints can change
+        /// (the table's accuracy / power, the shell accuracy multiplier) - Refresh rebuilds the spec lines whose version is behind.</summary>
+        internal static int AmmoDataVer;
+        static readonly List<WeakReference> SpecViews = new List<WeakReference>();   // the open Weapons tabs: an Apply rebuilds their ammunition lines at once (AmmoSpecsApplied)
 
         /// <summary>The switches of one ammunition card: copies of the group's - they switch the whole group.</summary>
         sealed class AmmoChipsUI { public string Id; public int Dom; public ChipUI[] Chips; }
@@ -117,6 +124,7 @@ namespace AlternativeWeaponsControl
             public readonly List<CtrlUI> Ctrls = new List<CtrlUI>();
             public readonly List<SecCtl> SecCtls = new List<SecCtl>();
             public readonly List<WarmUI> Warms = new List<WarmUI>();
+            public readonly List<SpecLineUI> SpecLines = new List<SpecLineUI>();   // the ammunition lines' characteristics (FillSpecs), rebuilt after an Apply
             // the fire-control directors window: opens while the mouse is over a group's T/W badge, stays while it is over it or the window
                // frames left to re-measure the scroll area after it is shown (its extent could stay stale)
             public Canvas Overlay; public Border DirCard; public GroupRow DirFor, DirHover; public float DirOpenAt = -1f, DirCloseAt = -1f;
@@ -301,18 +309,28 @@ namespace AlternativeWeaponsControl
         static ChipUI MakeChip(float size, int domain)
         {
             var c = new ChipUI { Domain = domain, Size = size, G = new Grid { Width = ColChip, Height = size > 12f ? 28f : 22f, Background = WC.Clear } };
-            // the ring: what the unit does (green automatic, grey off, orange the player's override); a group of both kinds: the left half green, the right half grey
-            c.Outer = new Ellipse { Width = size, Height = size, Fill = WC.Clear, StrokeThickness = 2f, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            c.OuterR = new Ellipse { Width = size, Height = size, Fill = WC.Clear, StrokeThickness = 2f, Stroke = WC.B(WC.Ring), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            // the ring: green automatic by the Standing Orders, grey off, yellow their own self-defence at Tight, orange the player's
+            // override (any state, self-defence included); a mixed on + off group: the left half green, the right half grey.
+            // Proportional render (the owner, 12.12: the current look, but with a proportional render and anti-aliasing): the stroke
+            // and the dot grow with the chip, the ratios are those of the 14 px chip - the ring = 2/14 of the diameter (2 px there,
+            // 1.4 px at the 10 px section chip, 1.6 px at the 11 px legend chip), the dot = 8/14 (8 / 5.7 / 6.3 px); the fractions
+            // are smoothed by the game's own UI anti-aliasing (Noesis renders the shapes with it)
+            float sw = 2f * size / 14f;
+            c.Outer = new Ellipse { Width = size, Height = size, Fill = WC.Clear, StrokeThickness = sw, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            c.OuterR = new Ellipse { Width = size, Height = size, Fill = WC.Clear, StrokeThickness = sw, Stroke = WC.B(WC.Ring), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                                      Clip = new RectangleGeometry(new Rect(size / 2f, 0f, size / 2f, size)) };
-            // the inner dot: automatic fire is allowed (green) or not (empty), by the rules or the player's override; a group of both kinds: the left half
-            float ds = Math.Max(3f, size - 6f);
+            // the inner dot: automatic fire is allowed (green) or self-defence only (yellow) or not (empty), by the rules or the player's override; a group of
+            // both kinds: the left half (green when some fire automatically, else yellow) and, with self-defence among them, the right half in yellow;
+            // the left half's clip runs half a pixel past the middle and the right one is drawn over it: no hairline seam from the anti-aliasing at the join
+            float ds = 8f * size / 14f;
             c.Dot = new Ellipse { Width = ds, Height = ds, Fill = WC.B(WC.Ok), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             c.DotL = new Ellipse { Width = ds, Height = ds, Fill = WC.B(WC.Ok), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                                   Clip = new RectangleGeometry(new Rect(0f, 0f, ds / 2f, ds)) };
+                                   Clip = new RectangleGeometry(new Rect(0f, 0f, ds / 2f + 0.5f, ds)) };
+            c.DotR = new Ellipse { Width = ds, Height = ds, Fill = WC.B(WC.Sd), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                                   Clip = new RectangleGeometry(new Rect(ds / 2f, 0f, ds / 2f, ds)) };
             c.None = T("·", WC.None, 13f);
             c.None.HorizontalAlignment = HorizontalAlignment.Center;
-            c.G.Children.Add(c.Outer); c.G.Children.Add(c.OuterR); c.G.Children.Add(c.Dot); c.G.Children.Add(c.DotL); c.G.Children.Add(c.None);
+            c.G.Children.Add(c.Outer); c.G.Children.Add(c.OuterR); c.G.Children.Add(c.Dot); c.G.Children.Add(c.DotL); c.G.Children.Add(c.DotR); c.G.Children.Add(c.None);
             return c;
         }
 
@@ -324,12 +342,20 @@ namespace AlternativeWeaponsControl
             c.None.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
             c.Outer.Visibility = none ? Visibility.Collapsed : Visibility.Visible;
             bool rOn = (st & AwcPlugin.Chip.RuleOn) != 0, rOff = (st & AwcPlugin.Chip.RuleOff) != 0;
-            bool on = (st & AwcPlugin.Chip.On) != 0, off = (st & AwcPlugin.Chip.Off) != 0, ov = (st & AwcPlugin.Chip.Ov) != 0;
-            // the dot: automatic fire is allowed at all (the rules or the player's override); a group of both kinds: the left half
-            c.Dot.Visibility = !none && on && !off ? Visibility.Visible : Visibility.Collapsed;
-            c.DotL.Visibility = !none && on && off ? Visibility.Visible : Visibility.Collapsed;
-            bool split = !none && !ov && on && off;
-            c.Outer.Stroke = WC.B(ov ? WC.Amber : on ? WC.Ok : WC.Ring);
+            bool on = (st & AwcPlugin.Chip.On) != 0, off = (st & AwcPlugin.Chip.Off) != 0, ov = (st & AwcPlugin.Chip.Ov) != 0, sd = (st & AwcPlugin.Chip.Sd) != 0,
+                 rsd = (st & AwcPlugin.Chip.RuleSd) != 0;
+            // the dot: what the launchers do (green automatic, yellow self-defence only, empty off); a mixed group: the halves
+            // full: green when everything is on, yellow when everything (or all the rest with some off) is self-defence
+            c.Dot.Fill = WC.B(sd ? WC.Sd : WC.Ok);
+            c.DotL.Fill = WC.B(on ? WC.Ok : WC.Sd);
+            c.Dot.Visibility = !none && ((on && !off && !sd) || (sd && !on && !off)) ? Visibility.Visible : Visibility.Collapsed;
+            c.DotL.Visibility = !none && off && (on || sd) ? Visibility.Visible : Visibility.Collapsed;
+            c.DotR.Visibility = !none && sd && on && !off ? Visibility.Visible : Visibility.Collapsed;   // the mixed green + yellow group: the right half in yellow
+            bool split = !none && !ov && !sd && on && off;
+            // the ring: orange = the player's override (self-defence included - the owner's word 12.12: the outer ring at Self-Defence
+            // is always yellow but must be orange when it is an override); yellow = the Standing Orders' own Tight self-defence
+            // (RuleSd, no click behind it); green = automatic by the Standing Orders; grey = off
+            c.Outer.Stroke = WC.B(ov ? WC.Amber : rsd && !on ? WC.Sd : on ? WC.Ok : WC.Ring);
             c.OuterR.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
             c.G.Cursor = none || c.Locked ? null : Cursors.Hand;
         }
@@ -349,6 +375,7 @@ namespace AlternativeWeaponsControl
         WeaponsView BuildWeaponsView(object unit)
         {
             var v = new WeaponsView { P = this, Unit = unit };
+            lock (SpecViews) { SpecViews.RemoveAll(w => !w.IsAlive); SpecViews.Add(new WeakReference(v)); }   // an Apply refreshes this tab's ammunition lines at once
             var w = W(unit);
             w.Cache = null;   // fresh: ammunition may have changed
             var ls = CachedLaunchers(unit, w);
@@ -613,16 +640,15 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>A click on a domain title (AIR, MSL, SUR, SUB, LND): the chips of all the unit's weapons against the domain, as a section chip does for its section
-        /// (on, or off when any is on; reset = back to the rules). Offline systems are left out.</summary>
+        /// (on, or off when any is on; reset = back to the rules). Offline systems are left out. The source is the groups of the view, not the section controls:
+        /// a section only gets controls (and a SecCtl) when several of its groups share an ammunition, so for most units SecCtls is empty and a click on the title
+        /// found no pairs and did nothing (the domain columns of the tab follow the launchers, not the common ammunition of the sections).</summary>
         void ClickDomain(WeaponsView v, int d, bool reset)
         {
             var pairs = new List<KeyValuePair<Launcher, int>>(); var seen = new HashSet<int>();
-            foreach (var sc in v.SecCtls)
-            {
-                var ps = new List<KeyValuePair<Launcher, int>>(); Chip st;
-                SecPairs(v.Unit, sc, d, ps, out st);
-                foreach (var p in ps) if (!Offline(p.Key.Ws) && seen.Add(p.Key.Index)) pairs.Add(p);
-            }
+            foreach (var gr in v.Groups)
+                foreach (var l in gr.Ls)
+                    if ((l.Domains & d) != 0 && !Offline(l.Ws) && seen.Add(l.Index)) pairs.Add(new KeyValuePair<Launcher, int>(l, d));
             if (pairs.Count == 0) return;
             if (reset) ResetToDefault(v.Unit, pairs); else Cycle(v.Unit, pairs);
             Refresh(v, false);
@@ -834,10 +860,12 @@ namespace AlternativeWeaponsControl
             line(Loc.T("legend.chip"), WC.Sub, 12.5f);
             item(chip(Chip.RuleOn | Chip.On), Loc.T("legend.ruleOn"));
             item(chip(Chip.RuleOff | Chip.Off), Loc.T("legend.ruleOff"));
+            item(chip(Chip.RuleSd | Chip.Sd), Loc.T("legend.ruleSd"));
+            item(chip(Chip.RuleOff | Chip.Sd | Chip.Ov), Loc.T("legend.sd"));
             item(chip(Chip.RuleOff | Chip.On | Chip.Ov), Loc.T("legend.ovOn"));
             item(chip(Chip.RuleOn | Chip.Off | Chip.Ov), Loc.T("legend.ovOff"));
             item(chip(Chip.RuleOn | Chip.RuleOff | Chip.On | Chip.Off), Loc.T("legend.mixed"));
-            line(Loc.T("legend.click"), WC.Dim, 12f);
+            line(Loc.T(_legacy ? "legend.click" : "legend.clickBeta"), WC.Dim, 12f);
             line(Loc.T("legend.manual"), WC.Dim, 12f);
 
             var gap = new Border { Height = 6f }; sp.Children.Add(gap);
@@ -984,7 +1012,7 @@ namespace AlternativeWeaponsControl
             return t;
         }
 
-        object AmmoParams(WeaponsView v, string id)
+        static object AmmoParams(WeaponsView v, string id)
         {
             try { return R.F(R.Call(v.Unit, "getAmmunitionByName", id), "_ap"); } catch { return null; }
         }
@@ -1015,22 +1043,41 @@ namespace AlternativeWeaponsControl
                 SetTip(tb, Loc.T("tip.weaponType"));
                 At(g, tb, 2);
             }
-            var specs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var parts = Specs(ap, mw);
-            var all = new StringBuilder();
-            for (int i = 0; i < parts.Count; i++)
-            {
-                if (i > 0) specs.Children.Add(T(" · ", WC.Dim, size));
-                specs.Children.Add(T(parts[i].Key, WC.Dim, size));
-                all.Append(i > 0 ? "\n" : "").Append(parts[i].Value);
-            }
-            // one tooltip for the whole line: all of it at once, also what the column cuts off
-            var clip = new Border { Child = specs, ClipToBounds = true, Margin = new Thickness(part == 2 ? 0f : 8f, 0f, 0f, 0f), Background = WC.Clear };
-            if (all.Length > 0) SetTip(clip, all.ToString());
+            var clip = new Border { ClipToBounds = true, Margin = new Thickness(part == 2 ? 0f : 8f, 0f, 0f, 0f), Background = WC.Clear };
+            if (part != 1) { v.SpecLines.Add(new SpecLineUI { Clip = clip, Id = id, Size = size }); FillSpecs(v, v.SpecLines[v.SpecLines.Count - 1]); }
+            else FillSpecs(v, new SpecLineUI { Clip = clip, Id = id, Size = size });   // a title line: the element is not attached, nothing to remember
             if (part != 1) At(g, clip, 3);
             var desc = R.S(R.P(mw, "Description"));
             ToolTipService.SetToolTip(nl, DescTip(desc, Loc.T("tip.refWeapon"))); ToolTipService.SetShowDuration(nl, int.MaxValue);
             return g;
+        }
+
+        /// <summary>The characteristics part of an ammunition line: the short texts on the line (an EMPTY text = the value lives in the
+        /// tooltip only: the shell's speed and accuracy) and one common tooltip with the whole sentences, wrapped. The line remembers itself
+        /// in the view: Refresh rebuilds the stale ones after an Apply of the ammunition settings - the applied accuracy / power live in the
+        /// ammunition objects, and the already built lines kept the old values until the unit changed.</summary>
+        static void FillSpecs(WeaponsView v, SpecLineUI s)
+        {
+            var specs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var parts = Specs(AmmoParams(v, s.Id), MuseumWeapon(s.Id), s.Id);
+            var all = new StringBuilder();
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (parts[i].Key.Length > 0)
+                {
+                    if (specs.Children.Count > 0) specs.Children.Add(T(" · ", WC.Dim, s.Size));
+                    specs.Children.Add(T(parts[i].Key, WC.Dim, s.Size));
+                }
+                all.Append(i > 0 ? "\n" : "").Append(parts[i].Value);
+            }
+            s.Clip.Child = specs;
+            if (all.Length > 0)
+            {
+                ToolTipService.SetToolTip(s.Clip, new TextBlock { Text = all.ToString(), TextWrapping = TextWrapping.Wrap, MaxWidth = 420f });
+                ToolTipService.SetShowDuration(s.Clip, int.MaxValue);
+            }
+            else ToolTipService.SetToolTip(s.Clip, null);
+            s.Ver = AmmoDataVer;
         }
 
         /// <summary>
@@ -1217,6 +1264,75 @@ namespace AlternativeWeaponsControl
         }
 
         static float _stopWatchUntil;   // trace only: for a few seconds after a Stop click, every cease button's state is written
+
+        /// <summary>The Stop core without the view, shared with the chip-off reset (a chip gone off by click, reset or a standing-orders transition
+        /// is a Stop order for its launchers). reqs: one entry per stopped launcher with the ammunition of the domain(s) that turned off; entries
+        /// of the same launcher are merged. The launchers drop what they engage (EndEngageTask, StopEngage for the CIWS) - a multi-ammunition
+        /// system (aircraft stores) only when the engagement runs on the ammunition of the gone-off domain, the other stores' engagement stays -
+        /// the remembered targets of the ammunition go, and the unit's waiting orders for the stopped launchers and ammunition are removed (an
+        /// unpinned order only when every carrier of its ammunition stopped: the launchers still on keep theirs). Always traced.
+        /// onlyNonThreat (the self-defence click): a launcher engaged at a threat of the unit (its weapons in flight at it, an aircraft heading
+        /// at it, the ship attacking it) keeps firing - only the offensive engagements end, the waiting orders at a threat stay.</summary>
+        internal static void CeasePairs(object unit, UnitW w, List<KeyValuePair<Launcher, List<string>>> reqs, string why, bool onlyNonThreat = false)
+        {
+            if (unit == null || w == null || reqs == null || reqs.Count == 0) return;
+            var merged = new List<KeyValuePair<Launcher, List<string>>>();
+            foreach (var r in reqs)
+            {
+                if (r.Key == null || r.Value == null || r.Value.Count == 0) continue;
+                int mi = merged.FindIndex(x => ReferenceEquals(x.Key, r.Key));
+                if (mi < 0) merged.Add(new KeyValuePair<Launcher, List<string>>(r.Key, new List<string>(r.Value)));
+                else foreach (var a in r.Value) if (!merged[mi].Value.Contains(a)) merged[mi].Value.Add(a);
+            }
+            if (merged.Count == 0) return;
+            var all = new List<string>();
+            foreach (var r in merged) foreach (var a in r.Value) if (!all.Contains(a)) all.Add(a);
+            int ended = 0; var who = new System.Text.StringBuilder();
+            foreach (var r in merged)
+            {
+                var l = r.Key;
+                if (Offline(l.Ws)) continue;   // an offline system cannot be controlled
+                if (!R.B(R.F(l.Ws, "_executingEngageTask")) && !R.B(R.F(l.Ws, "_isAutoEngaging")) && R.F(l.Ws, "_takenEngageTask") == null) continue;
+                // one ammunition of a multi-ammunition system (aircraft stores): only when it is the one being fired
+                if (r.Value.Count < l.Ammo.Count)
+                {
+                    var cur = R.S(R.F(R.F(R.F(l.Ws, "_ammoForEngage"), "_ap"), "_ammunitionFileName"));
+                    if (cur != null && !r.Value.Contains(cur)) continue;
+                }
+                if (onlyNonThreat)
+                {
+                    var tgt = R.F(l.Ws, "_targetObject") ?? R.F(R.F(l.Ws, "_takenEngageTask"), "_targetObject");
+                    if (tgt != null && IsThreatFor(unit, tgt)) continue;   // the defensive fire goes on
+                }
+                try { R.Call(l.Ws, "EndEngageTask", true); } catch (Exception e) { Trace("cease: " + e.Message); }
+                if (R.Is(l.Ws, _tCiws)) { try { R.Call(l.Ws, "StopEngage"); } catch { } }
+                ended++;
+                if (ended <= 8) { if (ended > 1) who.Append(", "); who.Append(WpnTag(l.Name)).Append(" #").Append(l.Index).Append(string.IsNullOrEmpty(l.Loc) ? "" : " (" + l.Loc + ")"); }
+            }
+            if (!onlyNonThreat) ForgetTargets(unit, all);   // the self-defence click keeps the remembered targets (the defensive ones included)
+            int orders = 0;
+            var tasks = R.F(unit, "_currentEngageTasks") as IList;
+            if (tasks != null)
+                for (int i = tasks.Count - 1; i >= 0; i--)
+                {
+                    var t = tasks[i]; if (t == null) continue;
+                    var id = R.S(R.F(t, "_ammoId")); if (id == null || !all.Contains(id)) continue;
+                    var pin = PinOf(t);
+                    bool mine = pin != null ? merged.Exists(x => ReferenceEquals(x.Key.Ws, pin)) : StoppedCarriesAll(unit, w, merged, id);
+                    if (!mine) continue;
+                    if (onlyNonThreat && R.B(R.F(t, "_isAutoAttack")) && IsThreatFor(unit, R.F(t, "_targetObject"))) continue;   // a waiting automatic order at a threat stays
+                    try { R.Call(unit, "RemoveEngageTask", t); } catch { tasks.RemoveAt(i); }
+                    orders++;
+                }
+            Trace("chip off stop (" + why + "): " + UidName(unit) + (ended == 0 ? " nothing engaged" : " stopped " + who) + ", order(s) removed " + orders);
+        }
+
+        /// <summary>Does the stopped set hold every launcher of the unit that carries the ammunition (so the unit's open order for it is the stopped set's own)?</summary>
+        static bool StoppedCarriesAll(object unit, UnitW w, List<KeyValuePair<Launcher, List<string>>> merged, string id)
+        {
+            foreach (var l in CachedLaunchers(unit, w)) if (l.Ammo.Contains(id) && !merged.Exists(x => ReferenceEquals(x.Key, l))) return false;
+            return true;
+        }
 
         static string CeaseState(CtrlUI cu)
         {
@@ -1638,8 +1754,10 @@ namespace AlternativeWeaponsControl
             return string.Join(", ", texts);
         }
 
-        /// <summary>The characteristics shown in a line: (text, tooltip).</summary>
-        static List<KeyValuePair<string, string>> Specs(object ap, object mw)
+        /// <summary>The characteristics shown in a line: (text, tooltip). An EMPTY text = the value lives in the tooltip only, the line
+        /// does not show it. The shell's own accuracy goes last: briefly "Accuracy: 25 m", its description follows on the next lines
+        /// of the tooltip.</summary>
+        static List<KeyValuePair<string, string>> Specs(object ap, object mw, string id)
         {
             var parts = new List<KeyValuePair<string, string>>();
             var g = R.S(R.P(mw, "GuidanceTypeText"));
@@ -1654,9 +1772,64 @@ namespace AlternativeWeaponsControl
             var type = R.S(R.F(ap, "_type"));
             float kt = R.Fl(R.F(ap, "_maxVelocityInKnots"));
             if (kt > 0f && type != "Projectile") parts.Add(new KeyValuePair<string, string>(Num(kt) + " " + Loc.T("spec.kt"), Loc.F("spec.speed", Num(kt))));
-            float wh = R.Fl(R.F(ap, "_warheadPower"));
+            else if (type == "Projectile")
+            {
+                // a shell has no Guidance MaxVelocity (that ini section is for missiles): its speed is the muzzle velocity, in m/s as the game
+                // stores it - the hint only, not on the line (the chips of a shell stay short: the range and the warhead power)
+                float mv = R.Fl(R.F(ap, "_muzzleVelocityInMeterPerSecond"));
+                if (mv > 0f) parts.Add(new KeyValuePair<string, string>("", Loc.F("spec.speedGun", Num(mv))));
+            }
+            float wh = ShellPowerShown(ap, id);
             if (wh > 0f) parts.Add(new KeyValuePair<string, string>(Loc.T("spec.pwr") + " " + Num(wh), Loc.F("spec.warhead", Num(wh))));
+            // the shell's own accuracy goes last (after the warhead power), briefly "Accuracy: 25 m"; the tooltip adds the description on the
+            // following lines. It is separate from the director's aiming error (the gun's hint), and the value shown is the one in effect:
+            // the ammunition table's one while Custom accuracy is on (the hint follows the setting, not the older value of the already loaded
+            // shells). Like the muzzle velocity: the hint only, not on the line.
+            if (type == "Projectile")
+            {
+                float cep = ShellCepShown(ap, id);
+                if (cep > 0f) parts.Add(new KeyValuePair<string, string>("", Loc.F("spec.accShort", Num(cep)) + "\n" + Loc.T("spec.acc")));
+            }
             return parts;
+        }
+
+        /// <summary>The shell's accuracy in metres as it is in effect now: the ammunition table's value while Custom accuracy is on, otherwise
+        /// the game's own value divided by the shell accuracy multiplier (as the ammunition's constructor does it). The already loaded
+        /// ammunition can carry an older value - it takes the new one on the next load - the hint follows the setting instead.</summary>
+        static float ShellCepShown(object ap, string id)
+        {
+            try
+            {
+                var a = Active;
+                if (a != null && a._ammoFixAcc != null && a._ammoFixAcc.Value)
+                {
+                    float v = AmmoEffective(id, 0);
+                    if (!float.IsNaN(v)) return v;   // the table's value applies as it is
+                }
+                float inst = R.Fl(R.F(ap, "_circularErrorProbable")) * UnityToM;
+                float m = a == null || a._accuracyMult == null ? 1f : a._accuracyMult.Value;
+                if (m <= 0.0001f || Math.Abs(m - 1f) < 1e-4f) return inst;
+                float game = AmmoGameValues(id).Cep;
+                return float.IsNaN(game) ? inst : game / m;   // the constructor has divided the game's own value by the multiplier
+            }
+            catch { return R.Fl(R.F(ap, "_circularErrorProbable")) * UnityToM; }
+        }
+
+        /// <summary>The warhead power as it is in effect now: the ammunition table's value while Custom power is on, otherwise the loaded
+        /// ammunition's own - like ShellCepShown, the hint follows the setting, not the older value of the already loaded shells.</summary>
+        static float ShellPowerShown(object ap, string id)
+        {
+            try
+            {
+                var a = Active;
+                if (a != null && a._ammoFixPower != null && a._ammoFixPower.Value)
+                {
+                    float v = AmmoEffective(id, 1);
+                    if (!float.IsNaN(v)) return v;   // the table's value applies as it is
+                }
+            }
+            catch { }
+            return R.Fl(R.F(ap, "_warheadPower"));
         }
 
         static string Num(float f)
@@ -2211,7 +2384,10 @@ namespace AlternativeWeaponsControl
                 foreach (var key in pt.Keys)
                 {
                     if (key == null || R.B(R.P(key, "IsDestroyed"))) continue;
-                    int d = TargetDomain(key); if (d == 0 || (l.Domains & d) == 0 || !EffectiveAt(unit, w, l, d, s)) continue;
+                    int d = TargetDomain(key);
+                    if (d == 0 || (l.Domains & d) == 0) continue;
+                    int pm2 = Ov(w, s, l.Index, d);
+                    if (!EffectiveAt(unit, w, l, d, s) && !((pm2 == 2 || (pm2 == 0 && RulesSd(unit, l, d, s))) && IsThreatFor(unit, key))) continue;   // a self-defence launcher (the player's or the rules'): its threats stay in the note
                     float dist = (((UnityEngine.Transform)R.P(key, "transform")).position - own).magnitude / UnityPerNm;
                     for (int i = 0; i < l.Ammo.Count; i++)
                     {
@@ -2419,6 +2595,26 @@ namespace AlternativeWeaponsControl
         static readonly List<KeyValuePair<string, bool>> _fcParts = new List<KeyValuePair<string, bool>>();   // scratch of Refresh (the lists are only read at once)
         static readonly List<Launcher> _oneL = new List<Launcher>();
 
+        /// <summary>An Apply of the settings happened (AmmoCommit calls this after saving): the open Weapons tabs rebuild their stale
+        /// ammunition lines at once, in the click itself. The tab's own rebuild runs on its 0.3 s tick, which can sit idle while the
+        /// settings window is over the game - without this the open tab kept the old accuracy in the hint until the active unit changed.</summary>
+        internal static void AmmoSpecsApplied()
+        {
+            var views = new List<WeaponsView>();
+            lock (SpecViews)
+            {
+                SpecViews.RemoveAll(w => !w.IsAlive);
+                foreach (var w in SpecViews) { var v = w.Target as WeaponsView; if (v != null) views.Add(v); }
+            }
+            foreach (var v in views)
+                try
+                {
+                    if (!v.SpecLines.Exists(s => s.Ver != AmmoDataVer)) continue;
+                    foreach (var s in v.SpecLines.ToArray()) { try { FillSpecs(v, s); } catch (Exception e) { s.Ver = AmmoDataVer; Trace("ammo specs refresh: " + e.Message); } }
+                }
+                catch (Exception e) { Trace("ammo specs apply: " + e.Message); }
+        }
+
         void Refresh(WeaponsView v, bool structure)
         {
             var unit = v.Unit;
@@ -2481,6 +2677,10 @@ namespace AlternativeWeaponsControl
                 v.FreeBox.BorderBrush = WC.B(fa ? Color.FromRgb(240, 96, 40) : WC.Ring);
             }
             v.ExpandText.Text = v.Groups.Exists(g => g.Expandable && !g.Open) ? Loc.T("tab.expandAll") : Loc.T("tab.collapseAll");
+            // the characteristics of the ammunition lines follow the settings: an Apply bumps AmmoDataVer, the stale lines rebuild once
+            // (the values live in the ammunition objects: the shells take a new accuracy on the next load, the hint shows it at once)
+            if (v.SpecLines.Exists(s => s.Ver != AmmoDataVer))
+                foreach (var s in v.SpecLines.ToArray()) { try { FillSpecs(v, s); } catch (Exception e) { s.Ver = AmmoDataVer; Trace("ammo specs refresh: " + e.Message); } }
             RefreshCtrls(v);
             foreach (var sc in v.SecCtls)
             {
@@ -3030,11 +3230,11 @@ namespace AlternativeWeaponsControl
                 var s = StateShown(unit, l, d);
                 if (s == AwcPlugin.Chip.None) continue;
                 bool ov = (s & AwcPlugin.Chip.Ov) != 0; anyOv |= ov;
-                sb.Append("\n").Append(string.IsNullOrEmpty(l.Loc) ? l.Name : l.Loc).Append(": ").Append(Loc.T((s & AwcPlugin.Chip.On) != 0 ? "chip2.auto" : "chip2.off"))
+                sb.Append("\n").Append(string.IsNullOrEmpty(l.Loc) ? l.Name : l.Loc).Append(": ").Append(Loc.T((s & AwcPlugin.Chip.On) != 0 ? "chip2.auto" : (s & AwcPlugin.Chip.Sd) != 0 ? "chip2.sd" : "chip2.off"))
                   .Append(" (").Append(Loc.T((s & AwcPlugin.Chip.RuleOn) != 0 ? "chip2.rulesYes" : "chip2.rulesNo")).Append(ov ? ", " + Loc.T("chip2.yours") : "").Append(')');
             }
-            sb.Append("\n").Append(Loc.T("chip2.clickGroup"));
-            if (anyOv) sb.Append("\n").Append(Loc.T("chip2.rmb"));
+            sb.Append("\n").Append(Loc.T(_legacy ? "chip2.clickGroupRel" : "chip2.clickGroup"));
+            if (!_legacy || anyOv) sb.Append("\n").Append(Loc.T("chip2.rmb"));   // release: the reset is part of the scheme, named even where there is nothing to reset yet (2.3.4); beta: the old form - only where an override stands (word of the owner, the beta hints were not to be touched)
             return sb.ToString();
         }
 

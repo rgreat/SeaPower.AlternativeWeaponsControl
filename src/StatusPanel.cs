@@ -1,4 +1,3 @@
-// Source of a mod for the VIDEO GAME Sea Power. All ships, weapons, targets and events in this code and its comments are simulated game objects (inaccurate game models), not real ones.
 // ======================================================================================================================
 // rgreat status panel - THE SAME FILE IN EVERY rgreat MOD THAT SHOWS THE STATE OF WEAPONS (Alternative Weapons Control, Alternative
 // Damage Model). The canonical copy is src/StatusPanel.cs of https://github.com/rgreat/SeaPower.AlternativeBase ; change it there and copy it

@@ -41,9 +41,12 @@ namespace AlternativeWeaponsControl
             var ai = asm.GetType("SeaPower.AI");
             patch(ai == null ? null : ai.GetMethod("OnUpdate", inst, null, Type.EmptyTypes, null), "AiEnter", null, "AiLeave");
             patch(ai == null ? null : ai.GetMethod("OnFixedUpdate", inst, null, Type.EmptyTypes, null), "AiEnter", null, "AiLeave");
+            patch(ai == null ? null : ai.GetMethod("OnFixedUpdate", inst, null, Type.EmptyTypes, null), null, "AiTickPostfix", null);
             patch(_tObjectBase == null ? null : _tObjectBase.GetMethod("HandleEngageTasks", inst, null, Type.EmptyTypes, null), "HetEnter", null, "HetLeave");
             patch(ai == null ? null : ai.GetMethod("GetPossibleTargetsList", inst, null, Type.EmptyTypes, null), null, "FreeAirPostfix", null);
             patch(ai == null ? null : ai.GetMethod("GetPossibleTargetsList", inst, null, Type.EmptyTypes, null), null, "PlotHostilePostfix", null);
+            var slae = ai == null ? null : ai.GetMethod("SelectLauncherAmmoForAutoEngage", inst | BindingFlags.DeclaredOnly);
+            if (slae != null) patch(slae, null, "SelectDiag", null); else Trace("AI.SelectLauncherAmmoForAutoEngage not found: no auto select diag");
             var sel = asm.GetType("SeaPower.WeaponSelector");
             // The game's callers (AI, HandleEngageTasks) use the overload (..., List vwsList) that fills the list and returns bool (ignoreFiringArcs is a later parameter;
             // the postfix takes its arguments by name). The overload with 4 arguments just calls it: patching it too would filter twice.
@@ -544,20 +547,25 @@ namespace AlternativeWeaponsControl
             {
                 UnitW w;
                 if (__instance == null || !UnitsW.TryGetValue(__instance, out w) || w.OvCount == 0) return;
-                var offNow = OffNow(__instance, w);
-                if (offNow.Count == 0) return;
                 CachedLaunchers(__instance, w);
+                var offNow = OffNow(__instance, w);
+                var sdNow = SdNow(__instance, w);
+                if (offNow.Count == 0 && sdNow.Count == 0) return;
                 foreach (var kv in w.IndexOf)
                 {
-                    int off;
-                    if (!offNow.TryGetValue(kv.Value, out off)) continue;
+                    int m;
                     var ws = kv.Key;
                     if (!R.B(R.F(ws, "_executingEngageTask"))) continue;
                     var task = R.F(ws, "_takenEngageTask");
                     if (task == null || !R.B(R.F(task, "_isAutoAttack"))) continue;
                     var tgt = R.F(task, "_targetObject");
-                    if (tgt == null || (off & TargetDomain(tgt)) == 0) continue;
-                    R.Call(ws, "EndEngageTask", true);
+                    if (tgt == null) continue;
+                    int d = TargetDomain(tgt);
+                    // the launcher the player turned off: the game gave its task back right after the distribution (all guns with the ammunition, linked launchers) - end it again
+                    if (offNow.TryGetValue(kv.Value, out m) && (m & d) != 0) { R.Call(ws, "EndEngageTask", true); continue; }
+                    // a self-defence launcher keeps a task at a threat of the unit (the weapons in flight at it, an aircraft heading at it, the ship attacking it)
+                    // and loses the ordinary contacts the game handed it outside the selector
+                    if (sdNow.TryGetValue(kv.Value, out m) && (m & d) != 0 && !IsThreatFor(__instance, tgt)) R.Call(ws, "EndEngageTask", true);
                 }
             }
             catch (Exception e) { Trace("weapons tasks: " + e.Message); }
@@ -864,6 +872,27 @@ namespace AlternativeWeaponsControl
             return found;
         }
 
+        /// <summary>Debug trace of the game's engage-ammunition selection for a unit of the player (AI.SelectLauncherAmmoForAutoEngage, the auto attack pipeline
+        /// calls it with the ammunition the target can be engaged with). Shows which ammunition was offered, which was picked and at what range, so a trace
+        /// with no missile orders tells WHERE the decision died: no line here = the target never reached the selection (the stand-down of ChipOverride or the
+        /// target list); pick=none = the gates / the launcher usability refused everything. Trace 01:33-01:40 (build .2230): not one anti-ship missile was
+        /// ordered on the whole Weapons Free and there was no way to tell why - this line is that way.</summary>
+        static void SelectDiag(object __instance, object targetObject, List<string> matchingAmmo, double dist, double currentDist, ref float reactionRange, ref string ammoForEngage)
+        {
+            if (!_debug || targetObject == null) return;
+            try
+            {
+                var unit = R.F(__instance, "_baseObject");
+                if (unit == null || !R.B(R.P(unit, "IsPlayerObject"))) return;
+                TraceLimited("seldiag" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit) + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(targetObject), 10f,
+                    "auto select: " + UidName(unit) + " -> " + UidName(targetObject) + " at Weapons " + StNames[CurSt(unit)]
+                    + " dist=" + ((currentDist >= 0.0 ? currentDist : dist) * 0.036285132f).ToString("F1") + "nm"
+                    + " ammo=[" + string.Join(",", matchingAmmo == null ? new List<string>() : matchingAmmo) + "]"
+                    + " pick=" + (ammoForEngage == null ? "none" : ammoForEngage) + " range=" + reactionRange.ToString("F0"));
+            }
+            catch (Exception e) { TraceLimited("seldiag-e", 60f, "auto select diag: " + e.Message); }
+        }
+
         /// <summary>The game selector (the list is filled in place, the result tells whether it found any launcher).</summary>
         static void SelectorPostfix5(object obj, string ammoId, object targetObject, object vwsList, ref bool __result)
         {
@@ -911,6 +940,8 @@ namespace AlternativeWeaponsControl
             }
             if (targetObject == null) return;
             SamTightNez(obj, ammoId, targetObject, list);
+            AsmFreeOnlyFilter(obj, ammoId, targetObject, list);
+            ChipWindowFilter(obj, ammoId, targetObject, list);
             UnitW w;
             if (!UnitsW.TryGetValue(obj, out w) || w.OvCount == 0) return;
             try
@@ -923,7 +954,7 @@ namespace AlternativeWeaponsControl
                 int d = TargetDomain(targetObject);
                 if (d == 0) return;
                 string offered = _debug ? ListIdx(w, list) : null;
-                OvSelectorFilter(obj, w, d, list);
+                OvSelectorFilter(obj, w, d, list, targetObject);
                 w.PurgeAgain = 0;   // the game also gives a gun task to EVERY gun with the ammunition (not via the selector): the rules check runs right after this distribution
                 if (IsJoinTask(obj, ammoId, targetObject))
                     for (int i = list.Count - 1; i >= 0; i--) if (list[i] != null && R.B(R.F(list[i], "_executingEngageTask"))) list.RemoveAt(i);   // a join task is for the free mounts
@@ -931,6 +962,90 @@ namespace AlternativeWeaponsControl
                     "chip selector: " + UidName(obj) + " " + ammoId + " -> " + UidName(targetObject) + " at " + StNames[CurSt(obj)] + ": offered " + offered + " kept " + ListIdx(w, list));
             }
             catch (Exception e) { Trace("weapons selector: " + e.Message); }
+        }
+
+        // The doctrine item "auto-use anti-ship missiles against surface targets" covers Weapons Free only: at Tight and
+        // Hold an AShM mount leaves the selector's offer unless the player turned its chip on (an override) or into
+        // self-defence with the target being a threat - for vessels OF THE PLAYER (IsPlayerObject, the vanilla gate's own
+        // scope); the AI ships keep the vanilla behaviour, the doctrine switch does not bind them. The game offers the
+        // missiles on its own (the vanilla blocked-gate answers "not blocked" while the item is on), so the offer is
+        // filtered here, and the same gate is kept blocking for them in LegacyBlockedPostfix. An order of the player is
+        // not touched (the same automatic-only gate as the chip filter below).
+        static void AsmFreeOnlyFilter(object unit, string ammoId, object target, IList list)
+        {
+            if (list == null || list.Count == 0 || unit == null || target == null || ammoId == null) return;
+            try
+            {
+                if (!_legacy) return;   // the beta game: the auto-engage rules govern, the doctrine switch does not exist there
+                if (_aiDepth <= 0 && !(ReferenceEquals(_hetUnit, unit) && TasksAuto(unit, ammoId, target))) return;   // an order of the player is not held back
+                if (!R.B(R.P(unit, "IsPlayerObject"))) return;   // units of the player only: ships, submarines, aircraft, ground units
+                int s = CurSt(unit);
+                if (s == 0 || TargetDomain(target) != DSur) return;
+                object ap = null;
+                try { ap = R.F(R.Call(unit, "getAmmunitionByName", ammoId), "_ap"); } catch { }
+                if (ap == null || !IsAsm(ap)) return;
+                UnitW w = W(unit);
+                CachedLaunchers(unit, w);
+                bool rsdD = s == 1 && (RuleSdDomMask(unit, w, s) & DSur) != 0;   // the rules' own Tight self-defence (2.3.0): the same threat answer as the player's sd chips
+                bool sdT = (w.OvSd[s].Count > 0 || rsdD) && IsThreatFor(unit, target);   // a self-defence AShM answers the threats (the attacker, at any range) as before
+                int before = list.Count;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    int idx;
+                    if (list[i] != null && w.IndexOf.TryGetValue(list[i], out idx))
+                    {
+                        int pm = Ov(w, s, idx, DSur);
+                        Launcher l2;
+                        bool rsdL = pm == 0 && rsdD && w.ByIndex.TryGetValue(idx, out l2) && RulesSd(unit, l2, DSur, s);   // the rules hold this launcher in self-defence vs surface
+                        if (pm > 0 || (sdT && (pm == 2 || rsdL))) continue;   // the player's chip on stays; a self-defence chip (the player's or the rules') stays for a threat
+                    }
+                    list.RemoveAt(i);
+                }
+                if (_debug && before != list.Count)
+                    TraceLimited("asmfree" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit) + ammoId, 5f,
+                        "asm free only: " + UidName(unit) + " " + ammoId + " -> " + UidName(target) + " at Weapons " + StNames[s] + ": offered " + before + " mount(s), kept " + list.Count + " (the AShM switch covers Weapons Free only)");
+            }
+            catch (Exception e) { TraceLimited("asm-free", 60f, "asm free only filter: " + e.Message); }
+        }
+
+        // The chip ON window (a click, a right-click reset, a standing-orders transition - WeaponsModel stamps ClickUntil / ClickPairs):
+        // while it lasts, the unit's own engage pipeline may only use the launchers the event turned on. The pairs already on are
+        // out of the offer for NEW automatic orders - the player's command changed nothing for them, so nothing of them may fire
+        // because of it (the user's rule; trace 02:28 build .2322: the wake for the URK-5 lifted the stand-down, the unit's own
+        // decision ran and ordered a SECOND torpedo from a tube whose chip had been on all along - the chip order itself was
+        // already scoped to the rising pairs, the pipeline around it was not). An order of the player is not touched (the same
+        // automatic-only gate as the filters above), so the chip order's own task and a manual click on a weapon go through; a
+        // launcher already carrying an order out stays in the list - the fire that is under way is not a repeat. The window over,
+        // the vanilla admission returns.
+        static void ChipWindowFilter(object unit, string ammoId, object target, IList list)
+        {
+            if (list == null || list.Count == 0 || unit == null || target == null || ammoId == null) return;
+            try
+            {
+                if (_aiDepth <= 0 && !(ReferenceEquals(_hetUnit, unit) && TasksAuto(unit, ammoId, target))) return;   // an order of the player is not held back
+                if (!R.B(R.P(unit, "IsPlayerObject"))) return;   // units of the player only
+                UnitW w;
+                if (!UnitsW.TryGetValue(unit, out w)) return;
+                if (MissionTime() >= w.ClickUntil) return;
+                int s = CurSt(unit);
+                if (w.ClickPairs[s].Count == 0) return;   // no pairs of this status in the window: nothing to scope
+                int d = TargetDomain(target);
+                if (d == 0) return;
+                CachedLaunchers(unit, w);
+                int before = list.Count;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    int idx;
+                    if (list[i] == null || !w.IndexOf.TryGetValue(list[i], out idx)) continue;   // an unknown mount: not ours to judge
+                    if (w.ClickPairs[s].Contains(idx * 64 + d)) continue;                        // the event turned this pair on: it fires
+                    if (R.B(R.F(list[i], "_executingEngageTask"))) continue;                     // carrying an order out already: the under-way fire goes on
+                    list.RemoveAt(i);
+                }
+                if (_debug && before != list.Count)
+                    TraceLimited("chipwin" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit) + ammoId, 5f,
+                        "chip window: " + UidName(unit) + " " + ammoId + " -> " + UidName(target) + " at Weapons " + StNames[s] + ": offered " + before + " mount(s), kept " + list.Count + " (only the launcher(s) the chip turned on may fire, the ones already on repeat nothing)");
+            }
+            catch (Exception e) { TraceLimited("chip-win", 60f, "chip window filter: " + e.Message); }
         }
 
         // SAM: only engage aircraft in the no-escape zone at Weapons Tight (option Fire/SamTightNezOnly)

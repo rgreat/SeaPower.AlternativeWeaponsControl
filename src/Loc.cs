@@ -105,11 +105,16 @@ namespace AlternativeWeaponsControl
             D("spec.upTo", "up to "); D("spec.nm", " nm"); D("spec.kt", " kt"); D("spec.pwr", "pwr ");
             D("spec.guidance", "Guidance: {0}"); D("spec.range", "Range, nm: {0}");
             D("spec.speed", "Max speed, kt: {0}"); D("spec.warhead", "Warhead power: {0}");
+            D("spec.ms", " m/s");
+            D("spec.speedGun", "Muzzle velocity: {0} m/s");
+            D("spec.accShort", "Accuracy: {0} m");   // the shell's own accuracy, the last characteristic of the line
+            D("spec.acc", "Circular error probable: at the maximum range, half the shells land within this radius. The value shown is the one in effect (the mod's ammunition table can change it). The director's aiming error is separate, in the gun's hint.");
             D("gt.radar", "Aims with the radar director: {0}"); D("gt.optical", "Aims with the optical director: {0}");
             D("gt.trimmed", "Aims with the director {0}: radar off (Strict EMCON), optical mode"); D("dir.optical", "on, radar off: optical mode");
             D("gt.dir", "Director: solution gain {0}, minimum solution {1}%"); D("gt.tracks", ", tracks shell splashes");
             D("gt.local", "Local control (the gun has no director)"); D("gt.localNoDir", "Local control (no working director)"); D("gt.localGain", "Local control solution gain {0}");
             D("gt.solution", "Firing solution {0}%"); D("gt.waits", "waits for the splashes of the last salvo");
+            D("gt.bestSol", "the errors below are given for a full (100%) solution");
             D("gt.errAt", "Aiming error (1 sigma) at {0} km: "); D("gt.errRef", "Aiming error at {0} km, motionless target: ");
             D("gt.err", "range {0} m, bearing {1} m"); D("gt.errPred", ", target movement {0} m"); D("gt.errStab", ", own ship motion {0} m");
             D("gt.scatter", "Shell scatter at this range: along {0} m, across {1} m");
@@ -135,17 +140,19 @@ namespace AlternativeWeaponsControl
             D("chip2.rules", "Standing Orders: {0}");
             D("chip2.allow", "allow it");
             D("chip2.forbid", "do not allow it");
-            D("chip2.legacyHold", "(at Weapons Hold the crew never fires by itself)");
+            D("chip2.legacyHold", "(a chip turned on works at Weapons Hold too: the crew then fires by itself)");
             D("chip2.ov", "Your override for Weapons {0} (differs from the Standing Orders).");
             D("chip2.clickOn", "Click: automatic fire on at Weapons {0}.");
             D("chip2.clickOff", "Click: automatic fire off at Weapons {0}.");
-            D("chip2.legacyNoOn", "At Weapons Hold the release game cannot fire by itself: turn it on at Free or Tight.");
+            D("chip2.cycleRel", "Left click: automatic fire -> self-defence -> off -> automatic fire, and so on (self-defence: fires only at the unit's threats and attackers). Right click: back to the Standing Orders.");
+            D("chip2.rulesSd", "Standing Orders: self-defence only at Weapons Tight (the launchers answer the unit's threats and attackers).");
             D("chip2.rmb", "Right click: back to the Standing Orders.");
             D("chip2.mixed", "{0} ({1}), at Weapons {2}: the launchers differ:");
             D("chip2.rulesYes", "orders: yes");
             D("chip2.rulesNo", "orders: no");
             D("chip2.yours", "your override");
             D("chip2.clickGroup", "Click: all off when any fires automatically, otherwise all on (at the current weapons status).");
+            D("chip2.clickGroupRel", "Click: all to self-defence when any fires automatically, then all off, otherwise all on (at the current weapons status).");
             D("chip.orderItem", "{0}: No");
             D("tab.onTight", "On Tight: engage hostile aircraft");
             D("tab.onTightTip", "Ships on Weapons Tight also engage hostile aircraft and helicopters.\nThe mod's own switch on top of the Standing Orders rules: the rules themselves are not changed. Click: set it on this ship; right click: back to the option (Settings, Fire).");
@@ -238,12 +245,15 @@ namespace AlternativeWeaponsControl
             D("pick.holdfire", "Hold Fire"); D("pick.autofree", "Auto-fire on Free"); D("pick.autotight", "Auto-fire on Tight"); D("pick.autohold", "Auto-fire on Hold");
             // ---- legend
             D("legend.dom", "AIR · MSL · SUR · SUB · LND - may the AI use the launcher by itself against aircraft, missiles and torpedoes, surface ships, submarines, land targets:");
-            D("legend.chip", "Inner dot: automatic fire is allowed at the unit's current weapons status (by the Standing Orders or by your override). Ring: green by the Standing Orders, orange your override, grey off.");
+            D("legend.chip", "Inner dot: what the launchers do at the unit's current weapons status - automatic fire (green), self-defence only (yellow, fires at the unit's threats and attackers) or nothing (empty), by the Standing Orders or by your override. Ring: green by the Standing Orders, grey off, yellow their self-defence at Weapons Tight, orange your override (self-defence included).");
             D("legend.ruleOn", "automatic, as the Standing Orders say");
             D("legend.ruleOff", "no automatic fire, as the Standing Orders say");
+            D("legend.ruleSd", "self-defence by the Standing Orders (at Weapons Tight): the launchers answer the unit's threats and attackers without your click");
+            D("legend.sd", "self-defence only, your override - the launchers fire at the unit's threats and attackers, the other contacts stay untouched (a click sets it; right click returns to the Standing Orders)");
             D("legend.ovOn", "your override: automatic although the Standing Orders do not allow it");
             D("legend.ovOff", "your override: off although the Standing Orders allow it");
-            D("legend.click", "Click: automatic fire on / off (an override for the current weapons status only; it ends by itself when the Standing Orders come to say the same). Right click: back to the Standing Orders.");
+            D("legend.click", "Click: automatic fire -> self-defence -> off -> automatic fire (an override for the current weapons status only; it ends by itself when the Standing Orders come to say the same). Right click: back to the Standing Orders.");
+            D("legend.clickBeta", "Click: automatic fire -> off -> automatic fire (an override for the current weapons status only; it ends by itself when the Standing Orders come to say the same). Right click: back to the Standing Orders.");
 
 
             D("legend.mixed", "mixed in the group");

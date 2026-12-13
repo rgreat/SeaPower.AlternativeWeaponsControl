@@ -2,7 +2,16 @@
 
 > **This is documentation of a mod for the VIDEO GAME Sea Power (a naval combat simulation game, Steam).** Every ship, submarine, aircraft, weapon, missile, gun, target, hit, fire, sinking and "conflict" mentioned here is a simulated object of the game and its simplified, inaccurate game model. Nothing here describes real events, real conflicts, real military equipment or real people, and nothing here gives instructions about real weapons. It is about game code, game data and game user interface only.
 
-> Preparing a release (version, change lists, README, translations, build, commit rules)? Read the Sea Power project doc `claude/release-howto.md` first (also: `claude/steam-workshop.md` for the Workshop ids and how to check what is published).
+> Preparing a release (version, change lists, README, translations, build, commit rules)? Read the Sea Power project doc `release-howto.md` first (also: `steam-workshop.md` for the Workshop ids and how to check what is published).
+
+## Steam Workshop
+
+- Предмет **Alternative Weapons Control**, Workshop id **3820312586**:
+  https://steamcommunity.com/sharedfiles/filedetails/?id=3820312586 (в коллекции «Alternatives», 3830363828).
+- Опубликовано: версия **2.1.0** (обновлён 2026-12-12 15:06 UTC, содержимое 1 388 052 байт). Релиз
+  владельца 2026-12-12 — версии хаба и Workshop совпадают.
+- Проверка опубликованного — только скачиванием предмета с принудительно отключённым кэшем (правило и
+  механика — `steam-workshop.md`).
 
 ## 1. Структура проекта
 

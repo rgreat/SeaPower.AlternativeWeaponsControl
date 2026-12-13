@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 
 namespace AlternativeWeaponsControl
@@ -11,8 +12,17 @@ namespace AlternativeWeaponsControl
     /// "Off": the mod's AI hooks keep the launcher out of the unit's automatic fire (weapon selector, CIWS, ending automatic tasks).
     /// "On" where the rules say no - beta: the rule check (AutoEngageRules.Permits, the same prefix as the "On Tight" layer) says yes for the overridden ammunition / weapon class
     /// against the domain's target categories at that weapons status, Weapons Hold lets the unit look for targets (UnitHasHoldTimeAutoEngage); release: the two doctrine checks of the
-    /// AI (SAMs / anti-ship missiles against surface targets) and "Auto attack surface" while the unit looks for targets. The weapon selector then keeps the launchers that are not
+    /// AI (SAMs / anti-ship missiles against surface targets), "Auto attack surface" while the unit looks for targets, and the "On Tight" admission check of the target search
+    /// (ShipsOnWeaponsTightCanEngageHostileAircraft - the AI's copy and the CheckForTargets behaviour task's copy alike): a chip on against a domain - one the player turned on,
+    /// or one the rules themselves hold on at the status (the chip shows on without an override, e.g. the guns with "Auto attack surface" on at Tight) - admits the targets of
+    /// that domain at Tight, so the unit attacks them by itself (the game admits hostile aircraft by the doctrine and, for its own AI ships, only the incoming weapons:
+    /// the ship firing them is never a threat - the mod restores the return fire of the other side, AttackerAdmitsTight). The release AI never looks for targets at Weapons Hold:
+    /// the two gates of the search (AI.OnFixedUpdate, AI.GetPossibleTargetsList) read the status they compare with from the mod, and a chip turned on at Hold makes the unit look
+    /// for targets and admits the candidates like at Free. The weapon selector then keeps the launchers that are not
     /// overridden on out of the automatic fire where the rules do not allow them (the rule check answers per ammunition, not per launcher).
+    /// A chip the player turned on also takes the target out of the taskforce's stand-down (AI.CheckIfAlreadyHandled: a teammate already engaging it, weapons inbound,
+    /// the taskforce's missile / torpedo target lists): the game skips the whole engage decision for a handled target, so a chip turned on later would change nothing -
+    /// the unit runs its own decision again instead (the rule-on engagements without an override keep the game's deconfliction).
     /// </summary>
     public partial class AwcPlugin
     {
@@ -32,7 +42,8 @@ namespace AlternativeWeaponsControl
             return cat >= 0 && cat < t.Length ? t[cat] : 0;
         }
 
-        /// <summary>The lookups of the "on" overrides (ammunition -> domains, weapon class -> domains, per status), rebuilt when the overrides or the launchers changed.</summary>
+        /// <summary>The lookups of the "on" overrides (ammunition -> domains, weapon class -> domains, per status) and of the self-defence overrides
+        /// (ammunition -> domains), rebuilt when the overrides or the launchers changed.</summary>
         static void EnsureOnSets(object unit, UnitW w)
         {
             CachedLaunchers(unit, w);
@@ -40,6 +51,7 @@ namespace AlternativeWeaponsControl
             for (int s = 0; s < 3; s++)
             {
                 w.OnAmmo[s].Clear(); Array.Clear(w.OnCls[s], 0, w.OnCls[s].Length);
+                w.SdAmmo[s].Clear();
                 foreach (var kv in w.OvOn[s])
                 {
                     Launcher l;
@@ -52,8 +64,50 @@ namespace AlternativeWeaponsControl
                         for (int k = 0; k < 32; k++) if ((l.AmmoCls[i] & (1 << k)) != 0) w.OnCls[s][k] |= dm;
                     }
                 }
+                foreach (var kv in w.OvSd[s])
+                {
+                    Launcher l;
+                    if (!w.ByIndex.TryGetValue(kv.Key, out l)) continue;
+                    for (int i = 0; i < l.Ammo.Count; i++)
+                    {
+                        int dm = kv.Value & l.AmmoDom[i];
+                        if (dm == 0) continue;
+                        int old; w.SdAmmo[s].TryGetValue(l.Ammo[i], out old); w.SdAmmo[s][l.Ammo[i]] = old | dm;
+                    }
+                }
             }
             w.OnSetVersion = w.OvVersion;
+        }
+
+        /// <summary>The ammunition of the pairs the RULES hold in self-defence at the status (release, Tight, 2.3.0), per frame - the same admission the player's
+        /// self-defence chips get from SdAmmo: the doctrine gates (SAM / AShM vs surface) let such an ammunition through for a threat of the unit.</summary>
+        static void EnsureRuleSdSets(object unit, UnitW w)
+        {
+            int f = UnityEngine.Time.frameCount;
+            if (w.SdRuleFrame == f) return;
+            w.SdRuleFrame = f;
+            for (int s = 0; s < 3; s++) w.RuleSdAmmo[s].Clear();
+            var ls = CachedLaunchers(unit, w);
+            for (int s = 0; s < 3; s++)
+                foreach (var l in ls)
+                    foreach (var d in Domains)
+                    {
+                        if ((l.Domains & d) == 0 || !RulesSd(unit, l, d, s)) continue;
+                        for (int i = 0; i < l.Ammo.Count; i++)
+                        {
+                            int dm = l.AmmoDom[i] & d;
+                            if (dm == 0) continue;
+                            int old; w.RuleSdAmmo[s].TryGetValue(l.Ammo[i], out old); w.RuleSdAmmo[s][l.Ammo[i]] = old | dm;
+                        }
+                    }
+        }
+
+        static bool RuleSdCovers(object unit, UnitW w, int s, string ammo, int d)
+        {
+            if (s != 1 || ammo == null) return false;
+            EnsureRuleSdSets(unit, w);
+            int m;
+            return w.RuleSdAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0;
         }
 
         /// <summary>Beta: the rule check AutoEngageRules.Permits(rules, domain, class, category, status, ref context, any, ammoName, range) for the unit - yes when the player turned
@@ -83,45 +137,93 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>The weapon selector of the unit's automatic fire: the launchers turned off at the current status are taken out; where the player turned some launcher on against
-        /// the domain, the launchers that are not overridden and that the rules do not allow are taken out too (the rule check let their ammunition in for the overridden one).</summary>
-        static void OvSelectorFilter(object unit, UnitW w, int d, System.Collections.IList list)
+        /// the domain, the launchers that are not overridden and that the rules do not allow are taken out too (the rule check let their ammunition in for the overridden one).
+        /// The launchers in self-defence - the player's chips, and since 2.3.0 the rules' own Tight self-defence - stay only when the target is a threat of the unit
+        /// (in _threats, or attacking it right now): against the ordinary contacts of the domain they are taken out.</summary>
+        static void OvSelectorFilter(object unit, UnitW w, int d, System.Collections.IList list, object target)
         {
             int s = CurSt(unit);
-            var off = w.OvOff[s]; var on = w.OvOn[s];
-            if (off.Count == 0 && on.Count == 0) return;
+            var off = w.OvOff[s]; var on = w.OvOn[s]; var sd = w.OvSd[s];
+            if (off.Count == 0 && on.Count == 0 && sd.Count == 0) return;   // no overrides: the offer is the game's own (at Tight only the threats reach it)
             bool onD = false;
             foreach (var kv in on) if ((kv.Value & d) != 0) { onD = true; break; }
+            bool sdD = false;
+            foreach (var kv in sd) if ((kv.Value & d) != 0) { sdD = true; break; }
+            bool rsdD = s == 1 && (RuleSdDomMask(unit, w, s) & d) != 0;   // the rules' own Tight self-defence (2.3.0)
+            bool isThreat = (sdD || rsdD) && IsThreatFor(unit, target);   // computed once for the whole offer
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 int idx, m;
                 if (list[i] == null || !w.IndexOf.TryGetValue(list[i], out idx)) continue;
                 if (off.TryGetValue(idx, out m) && (m & d) != 0) { list.RemoveAt(i); continue; }
+                bool sdPair = (sd.TryGetValue(idx, out m) && (m & d) != 0) || (rsdD && Ov(w, s, idx, d) == 0 && w.ByIndex.TryGetValue(idx, out var l2) && RulesSd(unit, l2, d, s));
+                if (sdPair)
+                {
+                    if (!isThreat) { list.RemoveAt(i); continue; }   // a self-defence launcher: only the threats stay in its offer
+                    continue;
+                }
                 if (!onD || (on.TryGetValue(idx, out m) && (m & d) != 0)) continue;
                 Launcher l;
-                if (w.ByIndex.TryGetValue(idx, out l) && !RulesAt(unit, l, d, s)) list.RemoveAt(i);
+                if (w.ByIndex.TryGetValue(idx, out l) && !RulesAt(unit, l, d, s) && !RulesSd(unit, l, d, s)) list.RemoveAt(i);
             }
         }
 
         // ------------------------------------------------------------------ release game (doctrine switches)
 
         /// <summary>Release: AI.ShipSAMAntiSurfaceAutoEngagementBlocked / ShipAntiShipMissileAutoEngagementBlocked(ap, target): not blocked when the player turned a launcher with that
-        /// ammunition on against the target's domain at the current status.</summary>
+        /// ammunition on against the target's domain at the current status. The other way round: the AShM gate stops saying "not blocked" at Tight / Hold - the doctrine item
+        /// "auto-use anti-ship missiles against surface targets" covers Weapons Free only, so while no chip of the player is on for the ammunition the missile stays blocked
+        /// for a vessel OF THE PLAYER (IsPlayerObject - the same scope the vanilla gate itself uses; the AI ships keep the vanilla behaviour, the doctrine switch does not
+        /// bind them). (A chip clicked on is an override, its OnAmmo entry keeps the game's answer; the selector carries the same filter, AsmFreeOnlyFilter.)</summary>
         static void LegacyBlockedPostfix(object __instance, object __0, object __1, ref bool __result)
         {
-            if (!__result || !Enabled || __0 == null || __1 == null) return;
+            if (!Enabled || __0 == null || __1 == null) return;
             try
             {
                 var unit = R.F(__instance, "_baseObject");
+                if (unit == null) return;
                 UnitW w;
-                if (unit == null || !UnitsW.TryGetValue(unit, out w) || w.OvOnCount == 0) return;
+                bool haveW = UnitsW.TryGetValue(unit, out w);   // an AI vessel can have no state yet: no chips of the player live there
                 int s = CurSt(unit);
-                if (w.OvOn[s].Count == 0) return;
                 int d = TargetDomain(__1);
                 var ammo = R.S(R.F(__0, "_ammunitionFileName"));
                 if (d == 0 || ammo == null) return;
-                EnsureOnSets(unit, w);
-                int m;
-                if (w.OnAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0) __result = false;
+                if (__result)
+                {   // blocked by the game: a chip the player turned on lets it through (as before); a self-defence chip does too, but only for a threat of the unit -
+                    // and since 2.3.0 so does the rules' own Tight self-defence (the yellow by the rules, no click behind it)
+                    bool rsdC = haveW && RuleSdCovers(unit, w, s, ammo, d);
+                    if (!haveW || (w.OvOnCount == 0 && w.OvSdCount == 0 && !rsdC)) return;
+                    EnsureOnSets(unit, w);
+                    int m;
+                    if (w.OvOn[s].Count > 0 && w.OnAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0) { __result = false; return; }
+                    if (w.OvSd[s].Count > 0 && w.SdAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0 && IsThreatFor(unit, __1)) __result = false;
+                    else if (rsdC && IsThreatFor(unit, __1)) __result = false;
+                    return;
+                }
+                // not blocked by the game: at Tight / Hold an anti-ship missile of a PLAYER's unit stays blocked (ships, aircraft,
+                // ground units - the vanilla gate's own IsPlayerObject scope widened to the player's units the mod governs;
+                // the AI's own units keep the vanilla behaviour, the doctrine switch does not bind them)
+                if (!_legacy) return;   // the beta game: the auto-engage rules govern, the doctrine switch does not exist there
+                if (s == 0 || d != DSur) return;
+                object ap = IsAsm(__0) ? __0 : R.F(__0, "_ap");   // the gate takes the ammunition parameters; accept the ammunition object too
+                if (ap == null || !IsAsm(ap)) return;
+                if (!R.B(R.P(unit, "IsPlayerObject"))) return;
+                if (haveW && w.OvOn[s].Count > 0)
+                {
+                    EnsureOnSets(unit, w);
+                    int m;
+                    if (w.OnAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0) return;   // the player's chip on: the game's answer stands
+                }
+                if (haveW && w.OvSd[s].Count > 0)
+                {
+                    EnsureOnSets(unit, w);
+                    int m;
+                    if (w.SdAmmo[s].TryGetValue(ammo, out m) && (m & d) != 0 && IsThreatFor(unit, __1)) return;   // self-defence: the threat keeps the game's answer
+                }
+                if (haveW && RuleSdCovers(unit, w, s, ammo, d) && IsThreatFor(unit, __1)) return;   // the rules' Tight self-defence (2.3.0): the threat keeps the game's answer
+                __result = true;
+                if (_debug) TraceLimited("asmblock" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit) + ammo, 5f,
+                    "asm free only: " + UidName(unit) + " " + ammo + " blocked at Weapons " + StNames[s] + " (the AShM switch covers Weapons Free only)");
             }
             catch (Exception e) { TraceLimited("ov-legacy", 60f, "chip override (release doctrine): " + e.Message); }
         }
@@ -146,6 +248,284 @@ namespace AlternativeWeaponsControl
         }
 
         static Exception LegacyTargetsFinalizer(object __state, Exception __exception) { _surfItem = __state; return __exception; }
+
+        /// <summary>Release: the "On Tight" admission check of the target search (ShipsOnWeaponsTightCanEngageHostileAircraft - called by AI.GetPossibleTargetsList at every
+        /// status other than Free, and by the CheckForTargets behaviour task's own copy of it). The game says yes only for hostile aircraft while the doctrine item
+        /// "On Tight: engage hostile aircraft" is on. When the game says no, a chip on against the target's domain at the unit's CURRENT weapons status says yes - a chip
+        /// the player turned on (an override), and a chip the rules hold on themselves as well (the chip shows on without an override: the doctrine switches allow the
+        /// domain at that status, e.g. the guns with "Auto attack surface" on at Tight; the legend calls it "automatic, as the Standing Orders say"): the unit then attacks
+        /// the targets of that domain by itself (ships, submarines, land units, aircraft - whatever a chip is on against), and the same answer keeps the CheckForTargets
+        /// task consistent at Tight and at Weapons Hold. At Hold the search gates (HoldGateValue / GptFreeValue) already admit the candidates like at Free, and the rules
+        /// hold nothing on at Hold, so the answer stays the game's without an override. The choice of the launchers stays with the weapon selector and the chips.
+        /// For a unit of the OTHER side (no chips) the postfix restores the vanilla self-defence of Tight: the game admits only its threats within 10 nm there and
+        /// the threats are the incoming weapons - an AI ship under surface fire could not answer at all (AttackerAdmitsTight).</summary>
+        static void TightAirChipPostfix(object __instance, object __0, ref bool __result)
+        {
+            if (__result || !Enabled || __0 == null) return;
+            try
+            {
+                var unit = R.F(__instance, "_baseObject");
+                if (unit == null) return;
+                if (!R.B(R.P(unit, "IsPlayerObject")))
+                {
+                    // the other side: the threats are the incoming weapons only, the ship firing them never enters _threats
+                    if (!AttackerAdmits(unit, __0)) return;
+                    __result = true;
+                    if (_debug) TraceLimited("tight-en" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                        "tight admission: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons Tight: returns fire (the contact is attacking the unit)");
+                    return;
+                }
+                int s = CurSt(unit);
+                bool sdD = false;   // a self-defence pair against the target's domain at the current status: the target must be a threat of the unit (below)
+                int sdTarget = TargetDomain(__0);
+                var w0 = W(unit);
+                bool rsdD = sdTarget != 0 && (RuleSdDomMask(unit, w0, s) & sdTarget) != 0;   // the rules' own Tight self-defence (2.3.0): the yellow by the rules, no click behind it
+                bool anySd = w0.OvSd[s].Count > 0 || rsdD;
+                if (!ChipAdmitsDomain(unit, __0, s))
+                {
+                    // a self-defence pair admits the threats only: the vanilla Tight block already admits the _threats of the unit
+                    // (the weapons in flight at it, an aircraft heading at it within the 10 nm window); the game's own admission of
+                    // a surface attacker is dead code (a vessel never enters _threats), so the attacker test of the restored
+                    // self-defence (AttackerAdmits) answers here for the player's units too - a yellow chip answers the ship shelling it.
+                    // Since 2.3.0 the yellow is also the RULES' own Tight state (the vanilla self-defence) - no click needed
+                    if (!anySd) return;
+                    int d = sdTarget;
+                    if (d == 0) return;
+                    bool sd = rsdD;
+                    foreach (var kv in w0.OvSd[s]) if ((kv.Value & d) != 0) { sd = true; break; }
+                    if (!sd || !IsThreatFor(unit, __0)) return;
+                    sdD = true;
+                }
+                var tf = R.V(unit, "_taskforce"); var tt = R.V(__0, "_taskforce");
+                if (tf == null || tt == null || ReferenceEquals(tf, tt) || (R.Call(tf, "RelationshipTo", tt) ?? "").ToString() != "Hostile") return;
+                __result = true;
+                if (_debug) TraceLimited("ov-tight" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                    sdD ? "sd admission: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": admitted by a self-defence chip (a threat of the unit)"
+                        : "chip admission: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": admitted by a chip on" + (_admitOv ? " (an override)" : " (the rules)"));
+            }
+            catch (Exception e) { TraceLimited("ov-tightair", 60f, "chip override (tight admission): " + e.Message); }
+        }
+
+        /// <summary>The admission test of the restored self-defence of Tight (the vanilla game's own admission of a non-player vessel is "a threat within 10 nm" only, and
+        /// the threats are the incoming weapons (the shells / missiles in flight) - the ship firing them is never in _threats, so an AI ship under surface fire cannot
+        /// answer at Tight at all (trace 21:54, the enemy Iowa [7001]: every attacker id=Y in10=Y thr=N, the threat list held its shells only, tasks=0; at Free the
+        /// same contacts were admitted at once and the MK 7 answered). An identified hostile contact that is attacking THIS unit right now is admitted, AT ANY RANGE
+        /// (the owner, 12.12: identified + attacking = a threat wherever it is; the weapons' own range still limits what can answer). The plot identification stays the
+        /// knowledge rule (no cheating), the doctrine "Auto attack surface" stays the gate of a non-air contact,
+        /// the taskforce relation stays hostile. The CheckForTargets task's copy gets the same answer (the same postfix). The self-defence chips of the player's
+        /// units use the same test (IsThreatFor).</summary>
+        static bool AttackerAdmits(object unit, object target)
+        {
+            if (!R.Is(unit, _tVessel) || ReferenceEquals(unit, target)) return false;
+            if (!R.B(R.Call(target, "isUnit")) || R.B(R.P(target, "IsDestroyed"))) return false;
+            var tf = R.V(unit, "_taskforce"); var tt = R.V(target, "_taskforce");
+            if (tf == null || tt == null || ReferenceEquals(tf, tt) || (R.Call(tf, "RelationshipTo", tt) ?? "").ToString() != "Hostile") return false;
+            var mv = R.Call(target, "GetMapVehicle", tf);
+            var ai = R.F(unit, "_ai");
+            if (mv == null || ai == null || !IdentifiedAsHostileOf(ai, mv)) return false;   // the unit's own plot must call it hostile
+            if (!R.B(R.P(target, "IsAirUnit")))
+            {
+                var doc = R.P(R.P(unit, "TacticalDoctrine"), "AutoAttackSurface");
+                if (doc != null && !R.B(R.P(doc, "ResolvedValue"))) return false;           // the game's own surface gate
+            }
+            return IsAttacking(target, unit);
+        }
+
+        /// <summary>Is this target a threat of the unit: it is in the unit's threat list (_threats, recalculated by the game twice a second: the weapons in flight at it,
+        /// an aircraft heading at it within the 10 nm window; a vessel NEVER enters the list - the game's isDangerous answers no for ships), or it is attacking the
+        /// unit right now (AttackerAdmits: an identified hostile attacking the unit right now, at any range). This is what a self-defence chip (release game) lets the launchers
+        /// fire at - and nothing else.</summary>
+        static bool IsThreatFor(object unit, object target)
+        {
+            if (unit == null || target == null || ReferenceEquals(unit, target)) return false;
+            try
+            {
+                var th = R.F(unit, "_threats") as System.Collections.IEnumerable;
+                if (th != null) foreach (var t in th) if (ReferenceEquals(t, target)) return true;
+                return AttackerAdmits(unit, target);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Is this contact attacking the unit right now: its task list holds an engage task at the unit, or one of its mounts is busy engaging it
+        /// (the guns' automatic engagement lives on the mount; its task leaves the list when handed out).</summary>
+        static bool IsAttacking(object attacker, object unit)
+        {
+            try
+            {
+                var tasks = R.F(attacker, "_currentEngageTasks") as System.Collections.IList;
+                if (tasks != null) foreach (var t in tasks) if (t != null && ReferenceEquals(R.F(t, "_targetObject"), unit)) return true;
+                var wss = R.F(R.F(attacker, "_obp"), "_weaponSystems") as System.Collections.IList;
+                if (wss != null)
+                    foreach (var ws in wss)
+                    {
+                        if (ws == null) continue;
+                        if (!R.B(R.F(ws, "_executingEngageTask")) && !R.B(R.F(ws, "_isAutoEngaging"))) continue;
+                        if (ReferenceEquals(R.F(ws, "_targetObject"), unit)) return true;
+                    }
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>AI.CheckIfAlreadyHandled: the taskforce's stand-down - the target counts as handled when a teammate (or the unit itself) already has a non-gun engage task on
+        /// it in range-time, weapons are inbound to it (missiles / rockets / enough torpedoes), or it is on the taskforce's missile / torpedo target lists. The game then skips
+        /// the whole engage decision for the target (AutoAttackOpponentInRange), so a chip the player turns on later changes nothing: the unit stands down with everybody else.
+        /// (Seen in the trace 21:10: a rule-on ship fired a torpedo at the target, from then on the manual chip on at another ship produced no selector run and no order.)
+        /// Here, when the game says handled and the unit has a chip the PLAYER turned on against the target's domain at the current status, the answer becomes "not handled":
+        /// the chip is the order to engage, so the unit runs its own decision again (the doctrine gates of that decision are the mod's already - the blocked SAM / AShM checks
+        /// and the Tight admission - and the launcher choice stays with the chips and the selector). The rule-on engagements without an override keep the game's
+        /// deconfliction (one automatic shooter per target, as the game distributes it). A chip CLICK that ends with a pair on counts as the player's order too for
+        /// a short while (WeaponsModel.ClickUntil), even where the click left no override because the rules say the same: the game's stand-down would otherwise
+        /// swallow the click until the current wave of weapons ends.</summary>
+        static void HandledPostfix(object __instance, object __0, ref bool __result)
+        {
+            if (!__result || !Enabled || __0 == null) return;
+            try
+            {
+                var unit = R.F(__instance, "_baseObject");
+                if (unit == null || !R.B(R.P(unit, "IsPlayerObject"))) return;
+                int s = CurSt(unit);
+                UnitW w;
+                if (!UnitsW.TryGetValue(unit, out w)) return;
+                int d = TargetDomain(__0);
+                if (d == 0) return;
+                WakeOnTransitions(unit, w);   // release: a status / standing-orders change that turned pairs on wakes the decision like a click does (below)
+                if (w.OvOn[s].Count > 0)
+                    foreach (var kv in w.OvOn[s])
+                        if ((kv.Value & d) != 0)
+                        {
+                            __result = false;
+                            if (_debug) TraceLimited("ov-hand" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                                "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": not handled for this unit, a chip is on (an override)");
+                            return;
+                        }
+                // a chip click that turned a pair on wakes the unit's own decision for the domain for a while, even where it left no override (the click restored the
+                // rules' answer): trace 22:14, the URK-5 of the Burevestnik - its only launcher offer came while the chip was clicked off, the click back on changed
+                // nothing and the taskforce's stand-down kept the URK-5 out of the fight
+                if (MissionTime() < w.ClickUntil && (w.ClickDom[s] & d) != 0)
+                {
+                    __result = false;
+                    if (_debug) TraceLimited("ov-handc" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                        "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": not handled for this unit, a chip click is on");
+                    return;
+                }
+                // Release, Weapons Free: the doctrine item "auto-use anti-ship missiles against surface targets" is the player's standing order to fire them, and
+                // the taskforce's stand-down must not swallow it where nobody is actually delivering. The game's stand-down holds a target "handled" while ANY
+                // weapons of the taskforce are in flight to it (the gun shells of a duel included: they count into the missile saturation) and while a non-gun
+                // engage order sits at it - even an order a launcher cannot execute (trace 01:33-01:40, build .2230: the whole Weapons Free passed with the Iowa
+                // at 10-13 nm and not ONE anti-ship missile ordered by anyone - no "auto order" line at all; the Berkut's SA-N-1 order against the Iowa, out of
+                // the missile's surface range, could not fire - "стрелять не смогло из-за дальности" - and nothing replaced it). Here, at Weapons Free with the
+                // AShM rules on for the unit (AsmFreeRuleOn), the answer becomes "not handled" while nothing is DELIVERING to the target (DeliveringTo: no
+                // missile / rocket / torpedo of the taskforce in flight, no non-gun engage order within the ammunition's range): the unit runs its own engage
+                // decision, the launcher choice stays with the selector and the chips (AsmFreeOnlyFilter does nothing at Free), and the "missiles until
+                // destroyed" loop (OrderRepeat) keeps ordering after the first missile. Where missiles or torpedoes ARE in flight the stand-down stands (one
+                // shooter per target, as the game distributes it). The AI's own units are untouched (the .2057 revert stands).
+                if (__result && _legacy && s == 0 && d == DSur && AsmFreeRuleOn(unit, w) && !DeliveringTo(unit, __0))
+                {
+                    __result = false;
+                    if (_debug) TraceLimited("ov-handasm" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                        "asm deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons Free: not handled for this unit, the anti-ship missile rules are on and nothing is delivering");
+                }
+            }
+            catch (Exception e) { TraceLimited("ov-handled", 60f, "chip override (deconfliction): " + e.Message); }
+        }
+
+        /// <summary>Is the taskforce actually delivering weapons to the target: a missile / rocket / torpedo of the taskforce in flight to it, or a non-gun
+        /// engage order at it from a taskforce unit within the ammunition's range. The gun shells in flight do not count (the stand-down holds the MISSILE
+        /// saturation of the target, not the gun duel), and an engage order of a launcher that cannot reach the target does not hold it either (a SAM
+        /// against a surface ship beyond the missile's surface range - the Berkut's SA-N-1 order against the Iowa in the trace 01:33-01:40). Any failure
+        /// of the check reads as "delivering": the game's stand-down then stays (never fire MORE than the game would).</summary>
+        static bool DeliveringTo(object unit, object target)
+        {
+            try
+            {
+                var iw = R.F(target, "_incomingWeapons") as System.Collections.IList;
+                if (iw != null)
+                    foreach (var wpn in iw)
+                    {
+                        if (wpn == null || R.B(R.P(wpn, "IsDefeatedShot"))) continue;
+                        string t = null;
+                        try { var ap = R.F(wpn, "_ap"); t = ap == null ? null : R.S(R.F(ap, "_type")); } catch { }
+                        if (t == "Missile" || t == "Torpedo" || t == "ASROC" || t == "RBU") return true;
+                    }
+                var tf = R.V(unit, "_taskforce");
+                var units = tf == null ? null : R.F(tf, "_taskforceUnits") as System.Collections.IList;
+                if (units != null)
+                    foreach (var u in units)
+                    {
+                        if (u == null || R.B(R.P(u, "IsDestroyed"))) continue;
+                        var tasks = R.F(u, "_currentEngageTasks") as System.Collections.IList;
+                        if (tasks == null) continue;
+                        foreach (var task in tasks)
+                        {
+                            if (task == null || !ReferenceEquals(R.F(task, "_targetObject"), target)) continue;
+                            var ammo = R.F(task, "_ammunition");
+                            if (ammo == null) continue;
+                            var ap = R.F(ammo, "_ap");
+                            string t = ap == null ? null : R.S(R.F(ap, "_type"));
+                            if (t == "Projectile" || t == "Chaff" || t == "Noisemaker") continue;
+                            if (InAmmoRange(u, ammo, target)) return true;
+                        }
+                    }
+            }
+            catch (Exception e) { TraceLimited("ov-deliv", 60f, "asm deconfliction (delivering): " + e.Message); }
+            return true;   // cannot tell: the game's stand-down stands
+        }
+
+        /// <summary>Is the shooter within the ammunition's range against the target (the game's own GetMaxRangeForAmmo)? The range or the positions not
+        /// readable: "no" (the unit may run its own decision, the selection still checks the range by itself).</summary>
+        static bool InAmmoRange(object shooter, object ammo, object target)
+        {
+            try
+            {
+                float r = Convert.ToSingle(R.Call(shooter, "GetMaxRangeForAmmo", ammo, target));
+                if (r <= 0f) return false;
+                var sc = shooter as UnityEngine.Component; var tc = target as UnityEngine.Component;
+                if (sc == null || tc == null) return true;
+                return (sc.transform.position - tc.transform.position).magnitude <= r;
+            }
+            catch (Exception e) { TraceLimited("ov-range", 60f, "asm deconfliction (range): " + e.Message); return false; }
+        }
+
+        [ThreadStatic] static bool _admitOv;   // the last "yes" of ChipAdmitsDomain: by an override of the player (false: by the rules)
+
+        /// <summary>Does the unit have a chip on against the target's domain at the status (0 Free, 1 Tight, 2 Hold)? A chip the player turned on admits, and so does a chip
+        /// the rules hold on at the status (RuleOn without an override; since 2.3.0 that is only where the vanilla game itself hunts: everything it allows at Weapons Free,
+        /// and at Tight the AIR domain while the doctrine item "engage hostile aircraft" is on - at Tight the other domains are held in the rules' self-defence, RuleSd,
+        /// not on). The per-candidate answer of the release "On Tight" admission (TightAirChipPostfix) and of the
+        /// "plot hostile" option (LegacyMayEngage). Sets _admitOv on a "yes".</summary>
+        static bool ChipAdmitsDomain(object unit, object target, int s)
+        {
+            if (s < 0 || s > 2 || target == null) return false;
+            UnitW w;
+            if (!UnitsW.TryGetValue(unit, out w)) return false;
+            int d = TargetDomain(target);
+            if (d == 0) return false;
+            if (w.OvOn[s].Count > 0) foreach (var kv in w.OvOn[s]) if ((kv.Value & d) != 0) { _admitOv = true; return true; }
+            _admitOv = false;
+            return (RuleAdmitMask(unit, w, s) & d) != 0;
+        }
+
+        /// <summary>The domains the unit's rules hold a chip on at the status (the RuleOn chips without an override act as "on" chips in the AI's admission), computed once per frame.</summary>
+        static int RuleAdmitMask(object unit, UnitW w, int s)
+        {
+            int f = UnityEngine.Time.frameCount;
+            if (w.RuleFrame != f) { w.RuleFrame = f; w.RuleDom[0] = w.RuleDom[1] = w.RuleDom[2] = -1; }
+            int v = w.RuleDom[s];
+            if (v >= 0) return v;
+            v = 0;
+            var ls = CachedLaunchers(unit, w);
+            for (int i = 0; i < ls.Count; i++)
+                for (int k = 0; k < Domains.Length; k++)
+                {
+                    int d = Domains[k];
+                    if ((v & d) != 0 || (ls[i].Domains & d) == 0 || !RulesAt(unit, ls[i], d, s)) continue;
+                    v |= d;
+                }
+            w.RuleDom[s] = v;
+            return v;
+        }
 
         static void ResolvedValuePostfix(object __instance, ref bool __result)
         {
@@ -180,9 +560,9 @@ namespace AlternativeWeaponsControl
                 Launcher l = null;
                 foreach (var x in CachedLaunchers(unit, w)) if (ReferenceEquals(x.Ws, mount)) { l = x; break; }
                 if (l == null || (l.Domains & d) == 0) return;
-                bool eff = EffectiveAt(unit, w, l, d, CurSt(unit));
+                bool eff = EffectiveAt(unit, w, l, d, CurSt(unit)) || (Ov(w, CurSt(unit), l.Index, d) == 2 && IsThreatFor(unit, target));   // a self-defence mount takes the task at a threat of the unit only (it is not "on")
                 if (eff != __result && _debug) TraceLimited("mount-ok" + l.Index + "/" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
-                    "chip at hand-out: " + UidName(unit) + " " + WpnTag(l.Name) + " #" + l.Index + " -> " + UidName(target) + ": " + (eff ? "allowed by its chip" : "held by its chip"));
+                    "chip at hand-out: " + UidName(unit) + " " + WpnTag(l.Name) + " #" + l.Index + " -> " + UidName(target) + ": " + (eff ? "allowed by its chip" + (Ov(w, CurSt(unit), l.Index, d) == 2 ? " (a threat)" : "") : "held by its chip"));
                 __result = eff;
             }
             catch { }
@@ -305,8 +685,10 @@ namespace AlternativeWeaponsControl
                     int d = TargetDomain(tgt);
                     if (d == 0 || (l.Domains & d) == 0) continue;
                     bool eff = EffectiveAt(unit, w, l, d, s), ord = OrderedTarget(unit, tgt);
-                    if (_debug) TraceLimited("purge-m" + l.Index, 5f, "rules check: " + UidName(unit) + " " + WpnTag(l.Name) + " #" + l.Index + (string.IsNullOrEmpty(l.Loc) ? "" : " (" + l.Loc + ")") + " -> " + UidName(tgt) + " at Weapons " + StNames[s] + ": allowed=" + eff + " ordered=" + ord);
-                    if (eff || ord) continue;
+                    int pm = Ov(w, s, l.Index, d);
+                    bool sdT = !eff && (pm == 2 || (pm == 0 && RulesSd(unit, l, d, s))) && IsThreatFor(unit, tgt);   // a self-defence launcher (the player's, or the rules' own Tight one) stays on a threat
+                    if (_debug) TraceLimited("purge-m" + l.Index, 5f, "rules check: " + UidName(unit) + " " + WpnTag(l.Name) + " #" + l.Index + (string.IsNullOrEmpty(l.Loc) ? "" : " (" + l.Loc + ")") + " -> " + UidName(tgt) + " at Weapons " + StNames[s] + ": allowed=" + eff + " ordered=" + ord + (sdT ? " sd-threat" : ""));
+                    if (eff || ord || sdT) continue;
                     R.Call(l.Ws, "EndEngageTask", true); ended++;
                 }
                 // queued automatic tasks that no launcher of the unit may fire now
@@ -324,7 +706,8 @@ namespace AlternativeWeaponsControl
                         int ix = l.Ammo.IndexOf(ammo);
                         if (ix < 0 || ix >= l.AmmoDom.Length || (l.AmmoDom[ix] & d) == 0) continue;
                         carried = true;
-                        if (EffectiveAt(unit, w, l, d, s)) { any = true; break; }
+                        int pm = Ov(w, s, l.Index, d);
+                        if (EffectiveAt(unit, w, l, d, s) || ((pm == 2 || (pm == 0 && RulesSd(unit, l, d, s))) && IsThreatFor(unit, tgt))) { any = true; break; }   // a self-defence carrier (the player's or the rules') keeps the task when the target is a threat
                     }
                     if (!carried || any) continue;
                     foreach (var l in ls)
@@ -354,6 +737,70 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { TraceLimited("selfdef", 60f, "self-defence exemption: " + e.Message); return true; }
         }
 
+        // ------------------------------------------------------------------ release, Weapons Hold (the search gates read the mod's answer)
+
+        /// <summary>The status the search gates compare with: the Hold gate of AI.OnFixedUpdate and the Free gates of AI.GetPossibleTargetsList take the value
+        /// from HoldGateValue / GptFreeValue, so a chip turned on at Weapons Hold lets the unit look for targets. The place of the constant keeps a Nop so a jump target on it survives.</summary>
+        static IEnumerable<CodeInstruction> StatusGates(IEnumerable<CodeInstruction> ins, int value, string helper)
+        {
+            var l = new List<CodeInstruction>(ins);
+            var call = typeof(AwcPlugin).GetMethod(helper, BindingFlags.Static | BindingFlags.NonPublic);
+            int n = 0;
+            for (int i = 1; i < l.Count; i++)
+            {
+                var f = l[i - 1].operand as FieldInfo;
+                if (l[i - 1].opcode != OpCodes.Ldfld || f == null || f.Name != "_weaponStatus") continue;
+                int? v = LdcI4(l[i]);
+                if (v != value) continue;
+                l[i].opcode = OpCodes.Nop; l[i].operand = null;   // keeps a jump target on it
+                l.Insert(++i, new CodeInstruction(OpCodes.Ldarg_0));
+                l.Insert(++i, new CodeInstruction(OpCodes.Call, call));
+                n++;
+            }
+            Trace("chip overrides: " + helper + ": " + n + " place(s) patched");
+            return l;
+        }
+
+        static IEnumerable<CodeInstruction> HoldGateTranspile(IEnumerable<CodeInstruction> ins) { return StatusGates(ins, 2, "HoldGateValue"); }
+
+        static IEnumerable<CodeInstruction> GptFreeTranspile(IEnumerable<CodeInstruction> ins) { return StatusGates(ins, 1, "GptFreeValue"); }
+
+        static int? LdcI4(CodeInstruction ci)
+        {
+            if (ci.opcode == OpCodes.Ldc_I4_M1) return -1;
+            if (ci.opcode == OpCodes.Ldc_I4_0) return 0;
+            if (ci.opcode == OpCodes.Ldc_I4_1) return 1;
+            if (ci.opcode == OpCodes.Ldc_I4_2) return 2;
+            if (ci.opcode == OpCodes.Ldc_I4_S || ci.opcode == OpCodes.Ldc_I4) return ci.operand as int?;
+            return null;
+        }
+
+        /// <summary>The status the Hold gate of AI.OnFixedUpdate compares with: Free while the player turned a chip of the unit on - or into self-defence - at Weapons Hold
+        /// (the search then runs; the selector and the doctrine checks still see the real Hold status and let only the overridden weapons through, a self-defence
+        /// launcher answers the threats only), the game's Hold otherwise.</summary>
+        static int HoldGateValue(object ai)
+        {
+            try
+            {
+                var unit = ai == null ? null : R.F(ai, "_baseObject");
+                UnitW w;
+                if (unit == null || !Enabled || !UnitsW.TryGetValue(unit, out w) || (w.OvOn[2].Count == 0 && w.OvSd[2].Count == 0)) return 2;
+                if (StIdx(WeaponStatusOf(unit)) != 2) return 2;              // not at Hold: the comparison stays the game's (a stale Hold chip must not open it)
+                if (R.F(unit, "_objectToDestroy") != null) return 2;         // an ordered target: the gate passes by itself
+                return 1;                                                    // Free: the search runs
+            }
+            catch { return 2; }
+        }
+
+        /// <summary>The status the Free gates of AI.GetPossibleTargetsList compare with. The gates read "_weaponStatus != Free" and the game's enum is
+        /// Tight = 0, Free = 1, Hold = 2, so the answer is always the game's Free and the "not Free" block behaves as in the release game at every status:
+        /// skipped at Weapons Free (every identified hostile is admitted), run at Tight and Hold - there a candidate must be a threat within 10 nm or the
+        /// "On Tight" admission must say yes, which TightAirChipPostfix answers for a chip the player turned on (at Hold too, after HoldGateValue of
+        /// AI.OnFixedUpdate has opened the search for a Hold chip). The mod's own status indexes must not be returned here: the game reads the value in its
+        /// own enum space (its Tight = 0 is the mod's Free = 0), and returning the unit's own status made the block run at Weapons Free as well - the units
+        /// at Free then engaged threats only (2026-12-10: an enemy Iowa never answered the ships shelling it).</summary>
+        static int GptFreeValue(object ai) { return 1; }
+
         internal static void PatchChipOverrides(Harmony harmony, Assembly asm)
         {
             const BindingFlags all = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -370,6 +817,16 @@ namespace AlternativeWeaponsControl
                         if (m == null) { Trace("chip overrides: AI." + n + " not found"); continue; }
                         try { harmony.Patch(m, postfix: new HarmonyMethod(me.GetMethod("LegacyBlockedPostfix", all))); ok += " " + n; } catch (Exception e) { Trace("chip overrides: " + n + ": " + e.Message); }
                     }
+                    // the "On Tight" admission check: the AI's copy (the target search) and the CheckForTargets behaviour task's copy (the same answer in both places)
+                    int staN = 0;
+                    foreach (var tn in new[] { "SeaPower.AI", "SeaPower.ActionTask_CheckForTargets" })
+                    {
+                        var t = asm.GetType(tn);
+                        var sta = t == null ? null : t.GetMethod("ShipsOnWeaponsTightCanEngageHostileAircraft", all);
+                        if (sta == null) { Trace("chip overrides: " + tn + ".ShipsOnWeaponsTightCanEngageHostileAircraft not found: a chip turned on at Tight does not admit its targets by themselves there"); continue; }
+                        try { harmony.Patch(sta, postfix: new HarmonyMethod(me.GetMethod("TightAirChipPostfix", all))); staN++; ok += " TightAdmit"; } catch (Exception e) { Trace("chip overrides: tight admission (" + tn + "): " + e.Message); }
+                    }
+                    if (staN == 0) Trace("chip overrides: no ShipsOnWeaponsTightCanEngageHostileAircraft patched: a chip turned on at Tight does not make the unit attack by itself");
                     var gl = ai == null ? null : ai.GetMethod("GetPossibleTargetsList", all, null, Type.EmptyTypes, null);
                     var tog = asm.GetType("SeaPower.TacticalDoctrineToggleViewModel");
                     var rv = tog == null ? null : tog.GetProperty("ResolvedValue", BindingFlags.Instance | BindingFlags.Public);
@@ -384,6 +841,15 @@ namespace AlternativeWeaponsControl
                         catch (Exception e) { Trace("chip overrides: auto attack surface: " + e.Message); }
                     }
                     else Trace("chip overrides: AI.GetPossibleTargetsList " + (gl != null) + ", ResolvedValue " + (rv != null));
+                    // release, Weapons Hold: the search gates read the compared status from the mod, so a chip turned on at Hold makes the unit look for targets;
+                    // the selector still sees the real Hold and keeps the launchers without a chip on out of the automatic fire.
+                    MethodInfo of = null;
+                    if (ai != null) foreach (var m in ai.GetMethods(all)) if (m.Name == "OnFixedUpdate" && m.GetMethodBody() != null) { of = m; break; }
+                    int sites = 0;
+                    if (of == null) Trace("chip overrides: AI.OnFixedUpdate not found: a chip turned on at Weapons Hold does not make the unit look for targets");
+                    else try { harmony.Patch(of, transpiler: new HarmonyMethod(me.GetMethod("HoldGateTranspile", all))); sites++; } catch (Exception e) { Trace("chip overrides: hold gate: " + e.Message); }
+                    if (gl != null) try { harmony.Patch(gl, transpiler: new HarmonyMethod(me.GetMethod("GptFreeTranspile", all))); sites++; } catch (Exception e) { Trace("chip overrides: free gates: " + e.Message); }
+                    if (sites > 0) ok += " HoldGates";
                 }
                 else if (RulesAvailable)
                 {
@@ -417,6 +883,18 @@ namespace AlternativeWeaponsControl
                 }
             }
             catch (Exception e) { Trace("chip overrides patch: " + e.Message); }
+            // both game variants: the taskforce stand-down must not silence a unit whose chip the player turned on (the engage decision is skipped for a handled target otherwise)
+            try
+            {
+                var aiH = asm.GetType("SeaPower.AI");
+                var ch = aiH == null ? null : aiH.GetMethod("CheckIfAlreadyHandled", all);
+                if (ch != null)
+                {
+                    try { harmony.Patch(ch, postfix: new HarmonyMethod(me.GetMethod("HandledPostfix", all))); ok += " Deconflict"; } catch (Exception e) { Trace("chip overrides: deconfliction: " + e.Message); }
+                }
+                else Trace("chip overrides: AI.CheckIfAlreadyHandled not found: a chip turned on does not override the taskforce's stand-down");
+            }
+            catch (Exception e) { Trace("chip overrides deconflict patch: " + e.Message); }
             Trace("chip overrides: patched" + (ok.Length > 0 ? ok : " nothing"));
         }
     }

@@ -48,6 +48,7 @@ namespace AlternativeWeaponsControl
                     bool wait = false; try { wait = R.B(R.Call(ws, "NeedsSpottingFire")); } catch { }
                     if (wait) sb.Append(" · ").Append(Loc.T("gt.waits"));
                 }
+                else sb.Append(" · ").Append(Loc.T("gt.bestSol"));   // the reference errors below are at the best solution, not at the gun's own 0%
                 sb.Append('\n');
                 // the aiming error: at the target's range, else at reference ranges
                 object st = R.Call(ws, "CurrentFcState");
@@ -64,12 +65,31 @@ namespace AlternativeWeaponsControl
                 if (st != null)
                 {
                     if (tgt != null && dist > 0f) sb.Append(ErrLine(ws, st, dist, spd, tof, true));
-                    else foreach (var d in new[] { 4000f, 8000f, 12000f }) sb.Append(ErrLine(ws, st, d / UnityToM, 0f, 0f, false));
+                    else
+                    {
+                        var best = MaxSolutionState(st);   // without a target the gun's own solution is 0%: the reference errors are shown at the best one
+                        foreach (var d in new[] { 4000f, 8000f, 12000f }) sb.Append(ErrLine(ws, best, d / UnityToM, 0f, 0f, false));
+                    }
                 }
                 sb.Append(Loc.T("gt.note"));
                 return sb.ToString();
             }
             catch (Exception e) { Trace("gun tooltip: " + e.Message); return null; }
+        }
+
+        /// <summary>The fire control state with the solution set to its maximum (1.0 - the game's own clamp, SolutionStep).
+        /// CurrentFcState returns a boxed GunFcState, a copy: setting the field on the box touches nothing in the game. Without a
+        /// target the gun's own solution is 0% and the reference errors all read as the worst case - the hint shows what a full
+        /// solution aims with (the range error falls to 30%, the movement prediction error to 0).</summary>
+        static object MaxSolutionState(object st)
+        {
+            try
+            {
+                var f = st.GetType().GetField("Solution", BindingFlags.Public | BindingFlags.Instance);
+                if (f != null && f.FieldType == typeof(float)) f.SetValue(st, 1f);
+            }
+            catch (Exception e) { Trace("gun tooltip max solution: " + e.Message); }
+            return st;
         }
 
         static object GetLocalGain()

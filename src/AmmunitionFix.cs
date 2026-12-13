@@ -300,25 +300,6 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { Trace("ammo drop: " + e.Message); }
         }
 
-        /// <summary>The value of the single switch of the old versions ([Guns] AmmunitionFix, up to 2.1.0) if it is in the .cfg file: an upgrade seeds both new switches with it. Null = not there.</summary>
-        bool? OldAmmunitionFixSwitch()
-        {
-            try
-            {
-                string p = Cfg.ConfigFilePath; if (string.IsNullOrEmpty(p) || !File.Exists(p)) return null;
-                foreach (var raw in File.ReadAllLines(p))
-                {
-                    var l = raw.Trim();
-                    int eq = l.IndexOf('=');
-                    if (eq <= 0) continue;
-                    if (!l.Substring(0, eq).Trim().Equals("AmmunitionFix", StringComparison.OrdinalIgnoreCase)) continue;
-                    return l.Substring(eq + 1).Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
-                }
-            }
-            catch (Exception e) { Trace("ammo fix migration: " + e.Message); }
-            return null;
-        }
-
         static void AmmoFixPostfix(object __instance)
         {
             try
