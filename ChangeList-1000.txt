@@ -1,7 +1,3 @@
-Version 2.1.0
-- Beta: chip hints back to the old form - the next click switches auto fire on/off; the right-click reset only on an overridden chip. Release: the whole cycle and reset on every chip.
-- Chip hints describe the click scheme (left click cycles automatic fire -> self-defence -> off -> back; right click returns the chip) and no longer mention the game in the UI; the legend follows the running game.
-- The chips render proportional: ring and dot grow with the chip; a self-defence chip set by a click gets an orange ring (your override).
-- Fixed: the click cycle stuck ON -> Self-Defence; AIR chips at Tight with the air doctrine on showed off; saves with the doubled pairs are cleaned.
-- Release, Weapons Tight: the chips default to SELF-DEFENCE (yellow) where the vanilla game self-defended; AIR keeps hunting while the Tight-air doctrine is on.
-- Weapons Free fires anti-ship missiles; the ammunition table starts sorted by power; the shell hint names muzzle velocity and accuracy.
+Version 2.1.1
+- Fixed: the stacking returned after the first fix (nine orders in 15 s): the wake's registration never fired - the InsertEngageTask postfix read a "_baseObject" field the ObjectBase does not have; it uses its instance now, and the engagement check counts the unit's launchers carrying the engagement out.
+- Fixed: a chip click or a chip left ON stacked automatic single-shot engagements (one aircraft took eleven missiles with AA Salvo Size One): the wake releases a target once per click/override; while the unit's own engagement is under way the vanilla stand-down answers again.

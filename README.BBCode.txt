@@ -1,4 +1,4 @@
-Version 2.1.0.
+Version 2.1.1.
 
 Adds a new [b]Weapons[/b] tab in the Unit Status window of your units, and a set of combat improvements.
 

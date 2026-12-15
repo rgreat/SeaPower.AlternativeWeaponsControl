@@ -377,7 +377,10 @@ namespace AlternativeWeaponsControl
         /// and the Tight admission - and the launcher choice stays with the chips and the selector). The rule-on engagements without an override keep the game's
         /// deconfliction (one automatic shooter per target, as the game distributes it). A chip CLICK that ends with a pair on counts as the player's order too for
         /// a short while (WeaponsModel.ClickUntil), even where the click left no override because the rules say the same: the game's stand-down would otherwise
-        /// swallow the click until the current wave of weapons ends.</summary>
+        /// swallow the click until the current wave of weapons ends. BOTH branches release a target ONCE per wake: while the unit's own engagement of it is
+        /// under way (an automatic missile task the released decision placed - OrderRepeat.AutoOrderPostfix registers it - or a live non-gun task), the
+        /// vanilla stand-down answers again, else every re-release placed another single-shot task (with AA Salvo Size One one aircraft collected
+        /// eleven missiles; the override branch stacks the same way as the click window - trace 17:32, nine uid orders in 15 s with a chip on).</summary>
         static void HandledPostfix(object __instance, object __0, ref bool __result)
         {
             if (!__result || !Enabled || __0 == null) return;
@@ -395,6 +398,21 @@ namespace AlternativeWeaponsControl
                     foreach (var kv in w.OvOn[s])
                         if ((kv.Value & d) != 0)
                         {
+                            // The same one-engagement-per-wake rule as the click window below: the persistent chip-on override released the
+                            // decision on EVERY tick the game called the target handled, and with AA Salvo Size One every run placed another
+                            // single-shot task (trace 17:32: nine uid orders in 15 s after a chip on at Tight - the click's protection never
+                            // ran, this branch returns before it, and the registration never armed because the stamp is armed below only).
+                            // The wake's engagement registered (a task the released decision placed, OrderRepeat.AutoOrderPostfix) or under
+                            // way: the vanilla stand-down answers again for this target - the standing order is carried out, and the unit
+                            // still engages anything the game itself calls not handled (a chip on later still engages despite somebody
+                            // else's engagement: WakeEngaged looks at the unit's OWN tasks and registration only).
+                            if (w.ClickEngagedStamp != w.ClickUntil) { w.ClickEngaged.Clear(); w.ClickEngagedStamp = w.ClickUntil; }
+                            if (WakeEngaged(unit, w, __0))
+                            {
+                                if (_debug) TraceLimited("ov-handov" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                                    "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": handled again, the chip's engagement is under way");
+                                return;
+                            }
                             __result = false;
                             if (_debug) TraceLimited("ov-hand" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
                                 "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": not handled for this unit, a chip is on (an override)");
@@ -402,9 +420,19 @@ namespace AlternativeWeaponsControl
                         }
                 // a chip click that turned a pair on wakes the unit's own decision for the domain for a while, even where it left no override (the click restored the
                 // rules' answer): trace 22:14, the URK-5 of the Burevestnik - its only launcher offer came while the chip was clicked off, the click back on changed
-                // nothing and the taskforce's stand-down kept the URK-5 out of the fight
+                // nothing and the taskforce's stand-down kept the URK-5 out of the fight. The wake releases a target ONCE: when the unit's own engagement against it
+                // is under way (a non-gun task at it, or the decision placed one - OrderRepeat.AutoOrderPostfix registers it), the vanilla stand-down answers again
+                // for the rest of the window. Reported: with AA Salvo Size = One every run of the decision inside the window inserted another single-shot task (the
+                // launcher's task is consumed by the launch, so only the registration sees the gap) - one aircraft collected eleven missiles in half a minute.
                 if (MissionTime() < w.ClickUntil && (w.ClickDom[s] & d) != 0)
                 {
+                    if (w.ClickEngagedStamp != w.ClickUntil) { w.ClickEngaged.Clear(); w.ClickEngagedStamp = w.ClickUntil; }
+                    if (WakeEngaged(unit, w, __0))
+                    {
+                        if (_debug) TraceLimited("ov-handce" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
+                            "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": handled again, the click's engagement is under way");
+                        return;
+                    }
                     __result = false;
                     if (_debug) TraceLimited("ov-handc" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit), 5f,
                         "chip deconfliction: " + UidName(unit) + " -> " + UidName(__0) + " at Weapons " + StNames[s] + ": not handled for this unit, a chip click is on");
@@ -429,6 +457,55 @@ namespace AlternativeWeaponsControl
                 }
             }
             catch (Exception e) { TraceLimited("ov-handled", 60f, "chip override (deconfliction): " + e.Message); }
+        }
+
+        /// <summary>Does a chip-on override of the unit release this domain at the status (the same test the override branch of HandledPostfix
+        /// applies): any launcher's "on" override covering the domain at the current status. The registration of the wake's engagement
+        /// (OrderRepeat.AutoOrderPostfix) uses it to cover the override branch too - the branch releases without any ClickUntil window.</summary>
+        internal static bool OvReleases(UnitW w, int s, int d)
+        {
+            if (d == 0 || s < 0 || s > 2 || w.OvOn[s].Count == 0) return false;
+            foreach (var kv in w.OvOn[s]) if ((kv.Value & d) != 0) return true;
+            return false;
+        }
+
+        /// <summary>Is the unit's own engagement of the target under way: the wake registered it (an automatic missile task the woken decision placed
+        /// at it, OrderRepeat.AutoOrderPostfix), the unit holds a non-gun engage task at it right now, or one of its launchers carries the
+        /// engagement out at it (a task whose ammunition is a projectile / chaff / noisemaker is a gun or a decoy and does not count). A read
+        /// failure = not engaged: the wake keeps releasing.</summary>
+        static bool WakeEngaged(object unit, UnitW w, object target)
+        {
+            for (int i = 0; i < w.ClickEngaged.Count; i++) if (ReferenceEquals(w.ClickEngaged[i], target)) return true;
+            try
+            {
+                var tasks = R.F(unit, "_currentEngageTasks") as System.Collections.IList;
+                if (tasks != null)
+                    foreach (var t in tasks)
+                    {
+                        if (t == null || !ReferenceEquals(R.F(t, "_targetObject"), target)) continue;
+                        var ap = R.F(R.F(t, "_ammunition"), "_ap");
+                        string ty = ap == null ? null : R.S(R.F(ap, "_type"));
+                        if (ty == "Projectile" || ty == "Chaff" || ty == "Noisemaker") continue;
+                        return true;
+                    }
+                // a launcher of the unit carrying out the engagement at the target: the task leaves the unit's list when handed out
+                // (the launch / reload gap), but the vanilla stand-down still counts the launcher's executing flags - the game's own
+                // CheckIfAlreadyHandled walks ObjectBase._obp._weaponSystems the same way (_executingEngageTask + target, a reloading
+                // launcher with the task included). The wake must not release while they stand: trace 17:44, with the registration
+                // dead every hand-out gap ordered another single-shot task (uid 1..10, one a second).
+                var wss = R.F(R.F(unit, "_obp"), "_weaponSystems") as System.Collections.IList;
+                if (wss != null)
+                    foreach (var ws in wss)
+                    {
+                        if (ws == null || !R.B(R.F(ws, "_executingEngageTask")) || !ReferenceEquals(R.F(ws, "_targetObject"), target)) continue;
+                        var ap = R.F(R.F(ws, "_ammoForEngage"), "_ap");
+                        string ty = ap == null ? null : R.S(R.F(ap, "_type"));
+                        if (ty == "Projectile" || ty == "Chaff" || ty == "Noisemaker") continue;
+                        return true;
+                    }
+            }
+            catch { }
+            return false;
         }
 
         /// <summary>Is the taskforce actually delivering weapons to the target: a missile / rocket / torpedo of the taskforce in flight to it, or a non-gun

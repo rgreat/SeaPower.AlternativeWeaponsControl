@@ -102,9 +102,45 @@ namespace AlternativeWeaponsControl
         {
             try
             {
+                // The click wake's registration (the stacking fix): an automatic missile task the woken decision placed at a target of the woken domain
+                // marks the target engaged for this unit - the wake (ChipOverride.HandledPostfix) does not release it again in the same window. Runs
+                // before the option gates: the wake exists whatever the repeat options say; a task inserted by the mod itself is skipped (_repeating).
+                if (__result != null && __instance != null && !_repeating && R.B(R.F(__result, "_isAutoAttack")) && IsMissileTask(__result))
+                {
+                    // The patch is on ObjectBase.InsertEngageTask: __instance IS the base object. The old read of a "_baseObject" field
+                    // answered null on it (ObjectBase has no such field - found in the game's code), so this postfix never did anything:
+                    // the wake's engagement registration never fired (trace 17:44: not one "chip wake:" line, the stacking went on through
+                    // the launcher hand-out gap) and the automatic repeat registration was dead the same way.
+                    var wob = __instance;
+                    var wtg = R.F(__result, "_targetObject");
+                    if (wob != null && R.B(R.P(wob, "IsPlayerObject")) && wtg != null && !R.B(R.P(wtg, "IsDestroyed")))
+                    {
+                        int wd = TargetDomain(wtg);
+                        UnitW ww;
+                        if (wd != 0 && UnitsW.TryGetValue(wob, out ww))
+                        {
+                            int ws = CurSt(wob);
+                            // The wake that released the target: the click's window (a click, a chip reset or a standing-orders transition stamped
+                            // into ClickDom / ClickUntil), or a persistent chip-on override (the override branch of ChipOverride.HandledPostfix
+                            // releases without any window). Both need the registration: the launcher's task is consumed by the launch, so in the
+                            // launch-to-impact gap only this list sees that the wake's engagement is under way (the reported stacking).
+                            if ((MissionTime() < ww.ClickUntil && (ww.ClickDom[ws] & wd) != 0) || OvReleases(ww, ws, wd))
+                            {
+                                if (ww.ClickEngagedStamp != ww.ClickUntil) { ww.ClickEngaged.Clear(); ww.ClickEngagedStamp = ww.ClickUntil; }
+                                bool has = false;
+                                for (int i = 0; i < ww.ClickEngaged.Count; i++) if (ReferenceEquals(ww.ClickEngaged[i], wtg)) { has = true; break; }
+                                if (!has)
+                                {
+                                    ww.ClickEngaged.Add(wtg);
+                                    if (_debug) Trace("chip wake: " + UName(wob) + " engaged " + UName(wtg) + ": the wake does not release the target again (the chip's engagement is under way)");
+                                }
+                            }
+                        }
+                    }
+                }
                 if (__result == null || __instance == null || _repeating || !AutoOptOn()) return;
-                var bo = R.F(__instance, "_baseObject");
-                if (bo == null || !R.B(R.P(bo, "IsPlayerObject")) || !IsRepeatShooter(bo)) return;
+                var bo = __instance;   // the same: __instance is the ObjectBase itself, the "_baseObject" read always answered null
+                if (!R.B(R.P(bo, "IsPlayerObject")) || !IsRepeatShooter(bo)) return;
                 if (!R.B(R.F(__result, "_isAutoAttack")) || !IsMissileTask(__result)) return;
                 var tg = R.F(__result, "_targetObject");
                 if (tg == null || R.B(R.P(tg, "IsDestroyed"))) return;
