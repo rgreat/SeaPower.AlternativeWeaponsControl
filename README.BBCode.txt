@@ -2,7 +2,7 @@ Version 2.1.1.
 
 Adds a new [b]Weapons[/b] tab in the Unit Status window of your units, and a set of combat improvements.
 
-[b]Source code:[/b] [url=https://github.com/rgreat/SeaPower.AlternativeWeaponsControl]rgreat/SeaPower.AlternativeWeaponsControl[/url] - the mod's release repository: full source code and the released builds.
+Source code: [url=https://github.com/rgreat/SeaPower.AlternativeWeaponsControl]GitHub[/url]
 
 [h1]Mod require [b]RATS Keel[/b] or [b]Anchor Chain[/b][/h1]
 
@@ -74,7 +74,6 @@ Drag a group title to reorder the groups.
 [h1]Compatibility[/h1]
 [list]
 [*]Supports Sea Power version 0.9.3 and newer.
-[*]Loaders: RATS Keel or Anchor Chain.
 [*]Compatible with the WW2 mod; use that mod without its optional dll.
 [*]Can be switched on/off in the game's Mods menu.
 [/list]
