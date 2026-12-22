@@ -4,6 +4,8 @@ This is documentation of a mod for the VIDEO GAME Sea Power (a naval combat simu
 
 Version 2.3.0.
 
+Source code (release repository): https://github.com/rgreat/SeaPower.AlternativeWeaponsControl
+
 Adds a new Weapons tab in the Unit Status window of your units, and a set of combat improvements.
 
 MOD REQUIRE RATS KEEL OR ANCHOR CHAIN
