@@ -2,6 +2,8 @@ Version 2.1.1.
 
 Adds a new [b]Weapons[/b] tab in the Unit Status window of your units, and a set of combat improvements.
 
+[b]Source code:[/b] [url=https://github.com/rgreat/SeaPower.AlternativeWeaponsControl]rgreat/SeaPower.AlternativeWeaponsControl[/url] - the mod's release repository: full source code and the released builds.
+
 [h1]Mod require [b]RATS Keel[/b] or [b]Anchor Chain[/b][/h1]
 
 [h1]Features[/h1]
