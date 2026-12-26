@@ -26,29 +26,25 @@ namespace AlternativeWeaponsControl
         // honest; the loadout mass follows the hardpoints). Off = as in the game.
         // The same window's loadout hints: the loadout picker and the rows of its open list show the weapon lines in the
         // owner's storage format ("name x 1 (15/16 in storage)" when the ship's magazine covers the loadout, "name x 24/36
-        // (0/24 in storage)" when it does not); the mod's own lines are gone (round 5), the preparation time and the combat
-        // radius stay the game's own. The game shows a tooltip it makes NEW at every hover (the kit's lesson from the
-        // bottom panel), so the interception catches the SHOWN instance: two doors knock into one paint (FdCatchTip) -
-        // our class handler of ToolTip.Opened and the kit's StatusPanel dispatcher of the same event (proven to reach
-        // the game's tooltips; a Popup.Opened door is impossible - this Noesis has no OpenedEvent on Popup). A loadout
-        // is recognized however
-        // the game binds it: a Loadout in the placement target's / tooltip root's / deeper elements' data contexts, the
-        // hooked picker's selected one, or the loadout's own weapon lines (the text blocks on the Tuple<string, int>
-        // items of DisplayAmounts); the lines are rebuilt IN PLACE in the storage format and repainted while the tooltip
-        // stays open, the game's other lines are never touched, and the instance dies with the hover, so there is nothing
-        // to restore. Round 8 (the owner: the (i) hint and the picker's hint are GONE, the rows' hints are vanilla again):
-        // round 7 had put a plain System.Object into the Noesis Tag - the engine answers "Unable to create an instance of
-        // 'System.Object'" and the mod's own tooltips never came up (the trace's two "flight deck tooltip:" lines); the
-        // marks ride a C# table now, and every door outcome is traced (rate limited) so a silent failure cannot hide.
-        // Round 9 (the owner, build 0300: the hints in loadouts are gone, the elements' hints are the game's own again;
-        // the trace at that shows "the loadout tooltip is in - 2/3 weapon line(s) rebuilt" with no error at all): the
-        // paint DID land, it just never rendered. Rounds 5-8 wrote TextBlock.Text - and a text the game's binding owns
-        // does not give the line up to a local Text write in this Noesis (four rounds of vanilla screenshots, zero
-        // errors). What provably renders here is the INLINE content: the kit's StatusPanel colours and re-texts the runs
-        // of the bottom panel's tooltips, and the tab's (i) is written into the tab's own bound TextBlock through
-        // Inlines - both visible in the game. So PaintLine writes the line as one Run over a cleared Inlines (the tab
-        // decoration's way), and a tooltip whose lines are plain texts gets the same treatment per line - the whole-
-        // content replacement is gone (round 2: a re-hosted ToolTip draws nothing).
+        // (0/24 in storage)" when it does not); the preparation time and the combat radius stay the game's own. History:
+        // rounds 5-9 caught the SHOWN tooltip instance (a ToolTip.Opened class handler + the kit's dispatcher door) and
+        // repainted the weapon lines in place - four rounds of vanilla screenshots with zero errors: a text the game's
+        // binding owns never gives the line up (round 9 proved even an Inline rewrite does not stick for the rows' ListBox
+        // item blocks). Round 10 (the owner: "Ты очень плохо перехватываешь отрисовку. Вместо этого перехвати само
+        // создание хинтов и подмени (или пост-обработай) саму функцию создающую текст") - the drawing is not touched any
+        // more; the TEXT CREATION is patched: the game's own tooltip XAML (FlightDeckContentView.xaml, both branches)
+        // builds every weapon line as "<Run Item1, AmmunitionNameConverter/> x <Run Item2>" off the ListBox
+        // ItemsSource={Binding DisplayAmounts} of a Loadout, so the postfix on SeaPower.Loadout.get_DisplayAmounts
+        // rewrites the list AT BIRTH - the game itself renders the storage lines fresh at every hover. The game's name
+        // converter passes an unknown string through (the ini lookup falls back to the key given), so the line comes up
+        // as built; the count stays Item2 (the game's XAML appends " x " + Item2 itself). A loadout with no flight deck
+        // of an open Flight Deck window behind it (the mission editor, the campaign screens) keeps the game's own list.
+        // The stock numbers: the deck's magazine is accounted by SUPPLY CATEGORY (the keys of
+        // FlightDeck._accountableAmmunition are the General/SupplyCategory of the ammunition, not weapon names - rounds
+        // 5-9 looked a weapon name up in that dictionary and the "in storage" never came up), resolved per weapon
+        // through the game's own Utils.GetAmmoLoadInfo (CatOf); a weapon the ship does not account (the general points
+        // buy it) keeps the game's plain line. The closed picker keeps the mod's own tooltip (FdTip + GameRowText); the
+        // paint machinery and its doors are deleted.
         // Hooks (all found by name; a missing member = the feature is off with a warning):
         //   FlightDeckViewModel.Launch / Ready - the prefixes (the window's buttons only: the AI and the automatic missions
         //     (PatrolZone, save loads) call createLaunchTask themselves and keep the game's own rules);
@@ -109,6 +105,9 @@ namespace AlternativeWeaponsControl
             PatchOne(harmony, upd, "FlightDeck.UpdateLoadoutsAvailability (the short launches)", null, "AvailPostfix");
             PatchOne(harmony, create, "FlightDeck.createLaunchTask (the short launches arm short)", "ShortCreatePrefix", "ShortCreatePostfix");
             PatchOne(harmony, launchV, "FlightDeck.launchVehicle (the short launches arm short)", null, "ShortSpawnPostfix");
+            // the rows' hints: the source of the tooltip lines, patched in place of creation (the owner's round 10)
+            var disp = tLo.GetMethod("get_DisplayAmounts", inst, null, Type.EmptyTypes, null);
+            PatchOne(harmony, disp, "Loadout.DisplayAmounts (the loadout hints in the ship's storage format)", null, "DisplayAmountsPostfix");
         }
 
         /// <summary>A declared instance method found by name alone, the parameterless overload first, then the single-string one:
@@ -534,56 +533,48 @@ namespace AlternativeWeaponsControl
 
         // ------------------------------------------------------------------ the loadout hints
         // The Flight Deck window's loadout picker and the rows of its open list show the weapon lines with the ship's
-        // numbers. The picker is found by its selected item being a Loadout (its own tooltip is the mod's, rebuilt under
-        // the mouse); the tooltips of the rows (and of the picker's selection, when the game tips it) are the game's own,
-        // shown in instances the game makes new at every hover - they are caught by the ToolTip.Opened class handler and
-        // their weapon lines are rebuilt in place (see FdTipOpened below).
+        // numbers in the owner's storage format ("name x 1 (15/16 in storage)" when the ship's magazine covers the
+        // loadout, "name x 24/36 (0/24 in storage)" when it does not); the preparation time and the combat radius stay
+        // the game's own. Round 10 (the owner: "Ты очень плохо перехватываешь отрисовку. Вместо этого перехвати само
+        // создание хинтов и подмени (или пост-обработай) саму функцию создающую текст") - the drawing is not touched at
+        // all any more: the SOURCE of the lines is patched instead. The game's own tooltip XAML
+        // (FlightDeckContentView.xaml, both branches) builds every weapon line as
+        // "<Run Item1, AmmunitionNameConverter/> x <Run Item2>" off the ListBox ItemsSource={Binding DisplayAmounts} -
+        // so the function creating the text is SeaPower.Loadout.get_DisplayAmounts. A Harmony postfix rewrites its
+        // result at birth: every line becomes "shown name x per (... in storage)" (the game's name converter passes an
+        // unknown string through, so the line comes up as built), the count stays Item2, and the game itself renders the
+        // hint fresh at every hover - no painted instance can die any more. A loadout with no flight deck behind it
+        // (the mission editor, the campaign screens) keeps the game's own list.
+        // The stock numbers: the deck's magazine is accounted by SUPPLY CATEGORY (the keys of
+        // FlightDeck._accountableAmmunition are the ammunition's General/SupplyCategory, not the weapon names - the
+        // round 5-9 "in storage" never came up because a weapon name was looked up in that dictionary), resolved per
+        // weapon through the game's own Utils.GetAmmoLoadInfo (CatOf); a weapon the ship does not account (the points
+        // model) keeps the game's plain line. The closed picker keeps the mod's own tooltip (FdTip, GameRowText); the
+        // ToolTip.Opened paint machinery of the rounds 7-9 is deleted with its doors.
         static readonly ConditionalWeakTable<object, object> FdTipHooked = new ConditionalWeakTable<object, object>();   // the picker -> itself
         static readonly List<WeakReference> FdVms = new List<WeakReference>();   // the flight deck windows seen (their view models)
         static TextBlock _fdTip; static Func<string> _fdTipText; static FrameworkElement _fdTipOwner; static float _fdTipNext;
-        static bool _fdHandlersIn, _fdKitIn; static Action<object> _fdKitListener;
-        const string KitTipKey = "rgreat.status.v1.tipopened";   // the kit's StatusPanel: its AppDomain list of the ToolTip.Opened listeners
+        static bool _fdHandlersIn;
         /// <summary>The mod's own tooltip texts, marked on the C# side. A plain System.Object must NEVER go into a Noesis
         /// Tag: the engine answers "Unable to create an instance of 'System.Object'" and the tooltip never comes up at all
         /// (the round-8 lesson: the (i) and the closed picker's hints died of exactly that in round 7; strings and boxed
         /// structs are fine, a bare object is not).</summary>
         static readonly ConditionalWeakTable<object, object> FdOurs = new ConditionalWeakTable<object, object>();
 
-        /// <summary>The class handlers of Loaded / ToolTip.Opened cannot go down before the game's XAML is alive (the
-        /// Noesis types register late): tried every tick until they are in. Two doors knock into the same paint: our own
-        /// ToolTip.Opened class handler and the kit's StatusPanel dispatcher of the same event (its registration works in
-        /// this game for sure - the bottom panel's tooltips ride it). A third door on Popup.Opened is impossible here:
-        /// this Noesis has no OpenedEvent on Popup at all (only the per-instance CLR event), checked against the game's
-        /// assembly.</summary>
+        /// <summary>The Loaded class handler cannot go down before the game's XAML is alive (the Noesis types register
+        /// late): tried every tick until it is in. It hooks the loadout picker itself (the closed picker's hint); the
+        /// rows' hints need no door at all any more - they are the game's own tooltips built from the patched
+        /// DisplayAmounts.</summary>
         static void FdTipsHookStep()
         {
-            if (_fdHandlersIn && _fdKitIn) return;
-            if (!_fdHandlersIn)
+            if (_fdHandlersIn) return;
+            try
             {
-                try
-                {
-                    EventManager.RegisterClassHandler(typeof(ComboBox), FrameworkElement.LoadedEvent, new RoutedEventHandler(FdComboLoaded));
-                    EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler(FdTipOpened));
-                    _fdHandlersIn = true;
-                    Trace("flight deck: the loadout hints listen to the game's tooltips (ToolTip.Opened)");
-                }
-                catch (Exception e) { TraceLimited("fd-hook", 10f, "flight deck hints: the class handlers are not in yet (" + e.Message + ")"); }
+                EventManager.RegisterClassHandler(typeof(ComboBox), FrameworkElement.LoadedEvent, new RoutedEventHandler(FdComboLoaded));
+                _fdHandlersIn = true;
+                Trace("flight deck: the loadout picker is watched (the closed picker's hint; the rows' hints come from the patched DisplayAmounts)");
             }
-            if (!_fdKitIn)
-            {
-                try
-                {
-                    var listeners = AppDomain.CurrentDomain.GetData(KitTipKey) as List<Action<object>>;
-                    if (listeners != null)
-                    {
-                        if (_fdKitListener == null) _fdKitListener = FdKitTipOpened;
-                        if (!listeners.Contains(_fdKitListener)) listeners.Add(_fdKitListener);
-                        _fdKitIn = true;
-                        Trace("flight deck: the loadout hints also ride the kit's tooltip dispatcher");
-                    }
-                }
-                catch (Exception e) { TraceLimited("fd-hook2", 10f, "flight deck hints: the kit's tooltip dispatcher is not in yet (" + e.Message + ")"); }
-            }
+            catch (Exception e) { TraceLimited("fd-hook", 10f, "flight deck hints: the class handler is not in yet (" + e.Message + ")"); }
         }
 
         static void FdComboLoaded(object sender, RoutedEventArgs e)
@@ -613,297 +604,107 @@ namespace AlternativeWeaponsControl
             catch (Exception ex) { TraceLimited("fd-combo", 30f, "flight deck picker hint: " + ex.Message); }
         }
 
-        // ------------------------------------------------------------------ the shown tooltips of the loadout rows
-        sealed class FdOpenTip { public WeakReference Tool, Pop, Lo; public float Next; public int ClosedTicks; }
-        static readonly List<FdOpenTip> FdOpenTips = new List<FdOpenTip>();
+        // ---------------------------------------------- the source of the rows' hints: DisplayAmounts
+        // The game's item tooltip binds its weapon lines to Loadout.DisplayAmounts; the postfix rewrites the list at
+        // birth - the game itself renders the storage lines, at every hover, in its own XAML (see the section header).
 
-        /// <summary>A ToolTip of the game opened (our class handler and the kit's dispatcher both knock - one ride is
-        /// taken): the one with a loadout behind it - the rows of the open picker list, the picker itself when the game
-        /// tips its selection - has its weapon lines rebuilt in the owner's storage format, right in the shown instance
-        /// (the game makes the ToolTip new at every hover, so nothing is ever restored - the same lesson the bottom
-        /// panel's painter works by). Every loadout-ish outcome is traced now (rate limited): round 7 failed silently and
-        /// the owner's trace could not say why.</summary>
-        static void FdTipOpened(object sender, RoutedEventArgs e)
+        /// <summary>The loadout whose DisplayAmounts the game has just read (every binding evaluation of every loadout
+        /// tooltip in the game): when a flight deck of an open Flight Deck window owns this loadout, every line leaves
+        /// in the owner's storage format ("name x per (rest/have in storage)", or "name x have/per (0/have in storage)"
+        /// when the magazine does not cover the loadout); the count stays Item2 (the game's XAML appends " x " + Item2
+        /// itself - the name run now carries the whole line). The game's name converter passes an unknown string
+        /// through, so the line renders as built. No deck behind the loadout (the mission editor, the campaign lists)
+        /// - the game's own list stays untouched.</summary>
+        static void DisplayAmountsPostfix(object __instance, ref List<Tuple<string, int>> __result)
         {
-            if (!Enabled) return;
-            var tt = sender as ToolTip;
-            if (tt == null) return;
+            if (!Enabled || __result == null || __result.Count == 0) return;
             try
             {
-                var res = FdCatchTip(new WeakReference(tt), null, null, null);
-                if (res != null) TraceLimited("fd-open", 15f, "flight deck tooltip: " + res);
-            }
-            catch (Exception ex) { TraceLimited("fd-opened", 30f, "flight deck tooltip opened: " + ex.Message); }
-        }
-
-        /// <summary>The kit's StatusPanel runs a class handler of ToolTip.Opened of its own and hands every opened ToolTip
-        /// to the listeners on its AppDomain list (the bottom panel's tooltips ride it, so the event provably reaches the
-        /// game's tooltips): the loadout hints are on that list too - a second door into the same paint.</summary>
-        static void FdKitTipOpened(object sender) { FdTipOpened(sender, null); }
-
-
-        /// <summary>The shared body of the doors: a loadout is looked for by the data context of the placement
-        /// target, of the tooltip root, of anything deeper in the tree, then by the hooked picker's selection, then by
-        /// the weapon lines themselves (their text blocks hang on the loadout's own Tuples); the ship comes from the
-        /// holder, the anchor or the one open flight deck window. The lines are painted in place and the tooltip is
-        /// ridden for the live repaints.</summary>
-        /// <returns>null when nothing loadout-like was seen (quiet); otherwise a one-line outcome for the trace.</returns>
-        static string FdCatchTip(WeakReference tool, FrameworkElement anchor, FrameworkElement content, WeakReference pop)
-        {
-            foreach (FdOpenTip t in FdOpenTips)
-            {
-                if (tool != null && t.Tool != null && ReferenceEquals(t.Tool.Target, tool.Target)) return null;
-                if (pop != null && t.Pop != null && ReferenceEquals(t.Pop.Target, pop.Target)) return null;
-            }
-            var tt = tool == null ? null : tool.Target as ToolTip;
-            if (tt != null)
-            {
-                try { var c = tt.Content as FrameworkElement; if (c != null && FdOurs.TryGetValue(c, out _)) return null; } catch { }
-                if (anchor == null) anchor = tt.PlacementTarget as FrameworkElement;
-                if (content == null) content = tt.Content as FrameworkElement;
-            }
-            object lo = null; DependencyObject holder = null;
-            if (anchor != null) lo = LoadoutUp(anchor, out holder);
-            if (lo == null && content != null) lo = LoadoutUp(content, out holder);
-            if (lo == null && content != null) lo = LoadoutDown(content, out holder);   // the game's tooltip root may carry no data context of its own: the loadout hangs on the deeper elements (the lines' ListBox)
-            if (lo == null && anchor != null && FdTipHooked.TryGetValue(anchor, out _))
-            {   // the hooked loadout picker itself: the game tips its selected loadout
-                var vm = anchor.DataContext;
-                lo = vm == null ? null : R.P(vm, "SelectedLoadout");
-                holder = anchor;
-            }
-            var sig = content != null ? FirstAmountText(content) : null;   // the loadout's own weapon lines: the one sure sign of a loadout tooltip
-            if (lo == null && sig != null) lo = LoadoutUp(sig, out holder);
-            if (lo == null)
-            {
-                if (sig != null || (tool != null && anchor != null && FdTipHooked.TryGetValue(anchor, out _)))
-                    return "no loadout behind the weapon lines - " + FdTipWhere(anchor, content);
-                return null;   // a tooltip of the game we have nothing to say in (a gun, a chip, a menu)
-            }
-            var fd = holder != null ? FdOf(holder) : null;
-            if (fd == null && anchor != null) fd = FdOf(anchor);
-            if (fd == null) { var vm = FdAnyVm(); fd = vm == null ? null : R.P(vm, "FlightDeck"); }
-            if (fd == null) return "the loadout has no flight deck behind it - " + FdTipWhere(anchor, content);   // a mission editor's loadout list, a campaign screen
-            int painted;
-            string first;
-            painted = PaintFdTip(content, fd, lo, tt, out first);
-            for (int i = FdOpenTips.Count - 1; i >= 0; i--)
-            {
-                var t = FdOpenTips[i];
-                if ((t.Tool != null && !t.Tool.IsAlive) || (t.Pop != null && !t.Pop.IsAlive) || !t.Lo.IsAlive) FdOpenTips.RemoveAt(i);
-            }
-            FdOpenTips.Add(new FdOpenTip { Tool = tool, Pop = pop, Lo = new WeakReference(lo) });
-            return "the loadout tooltip is in - " + painted + " weapon line(s) rebuilt" + (string.IsNullOrEmpty(first) ? "" : ", first '" + first + "'")
-                 + " - " + FdTipWhere(anchor, content) + (tool == null ? " (by the popup)" : "");
-        }
-
-        /// <summary>The nearest Loadout up the tree from an element of the tooltip (the placement target or the content):
-        /// the row the tooltip belongs to, its DataContext taken as the game binds them.</summary>
-        static object LoadoutUp(DependencyObject start, out DependencyObject holder)
-        {
-            holder = start;
-            for (int i = 0; start != null && i < 16; i++)
-            {
-                var fe = start as FrameworkElement;
-                if (fe != null)
+                var fd = FdOfLoadout(__instance);
+                if (fd == null) return;
+                var stock = R.F(fd, "_accountableAmmunition") as IDictionary;
+                var lines = new List<Tuple<string, int>>(__result.Count);
+                string first = null;
+                foreach (var t in __result)
                 {
-                    try { var dc = fe.DataContext; if (dc != null && dc.GetType().Name == "Loadout") { holder = fe; return dc; } } catch { }
-                }
-                start = VisualTreeHelper.GetParent(start);
-            }
-            return null;
-        }
-
-        /// <summary>The nearest Loadout DOWN the tree (a bounded walk): the tooltip's root may have no data context of its
-        /// own while the deeper elements do - the weapon lines' ListBox hangs on the loadout through ItemsSource.</summary>
-        static object LoadoutDown(DependencyObject start, out DependencyObject holder)
-        {
-            holder = null;
-            var stack = new Stack<DependencyObject>();
-            stack.Push(start);
-            for (int budget = 300; stack.Count > 0 && budget-- > 0; )
-            {
-                var e = stack.Pop();
-                var fe = e as FrameworkElement;
-                if (fe != null)
-                {
-                    try { var dc = fe.DataContext; if (dc != null && dc.GetType().Name == "Loadout") { holder = fe; return dc; } } catch { }
-                }
-                int n = VisualTreeHelper.GetChildrenCount(e);
-                for (int k = 0; k < n; k++) { var c = VisualTreeHelper.GetChild(e, k); if (c != null) stack.Push(c); }
-            }
-            return null;
-        }
-
-        /// <summary>The first text block of the tooltip's weapon lines: its DataContext is a Tuple&lt;string, int&gt; of the
-        /// loadout's DisplayAmounts. Their presence marks a loadout tooltip however the game binds it; null elsewhere.</summary>
-        static TextBlock FirstAmountText(FrameworkElement content)
-        {
-            if (content == null) return null;
-            var tbs = new List<TextBlock>();
-            CollectTexts(content, tbs, 300);
-            foreach (var tb in tbs)
-            {
-                object dc = null;
-                try { dc = tb.DataContext; } catch { }
-                if (dc != null && IsAmountPair(dc)) return tb;
-            }
-            return null;
-        }
-
-        /// <summary>One line for the trace: the elements' types and the types of their data contexts.</summary>
-        static string FdTipWhere(FrameworkElement anchor, FrameworkElement content) { return "anchor=" + FdElName(anchor) + " content=" + FdElName(content); }
-
-        static string FdElName(FrameworkElement e)
-        {
-            if (e == null) return "none";
-            string dc = "null";
-            try { var d = e.DataContext; if (d != null) dc = d.GetType().Name; } catch { }
-            return e.GetType().Name + "/" + dc;
-        }
-
-        /// <summary>The weapon lines of an opened loadout tooltip, rewritten in place: the text blocks that hang on the
-        /// Tuple&lt;string, int&gt; items of the loadout's DisplayAmounts (the same pattern the bottom panel's tooltip lines
-        /// have) get the storage-format line THROUGH THEIR INLINES (a Text the game's binding owns does not render from a
-        /// local write - the round-9 lesson; the Inlines do, the kit's runs and the tab's (i) prove it); the preparation
-        /// time, the combat radius and the name keep the game's own bindings. A tooltip whose weapon lines live in plain
-        /// texts instead gets the same per-line rewrite by the line's name checked against the loadout's own ammunition
-        /// (the loadout's name "1 x ASWHunter" carries an " x " too and must not count). Returns how many weapon lines
-        /// were painted, and the first line painted (for the trace).</summary>
-        static int PaintFdTip(FrameworkElement content, object fd, object lo, ToolTip tt, out string first)
-        {
-            first = null;
-            var tbs = new List<TextBlock>();
-            if (content != null) CollectTexts(content, tbs, 300);
-            int painted = 0;
-            foreach (var tb in tbs)
-            {
-                object dc = null;
-                try { dc = tb.DataContext; } catch { }
-                if (dc == null || !IsAmountPair(dc)) continue;
-                string line = StorageLine(fd, R.S(R.P(dc, "Item1")), R.I(R.P(dc, "Item2")));
-                PaintLine(tb, line);
-                if (first == null) first = line;
-                painted++;
-            }
-            if (painted == 0 && tbs.Count > 0)
-            {   // a plain-text layout: the game's "name x count" lines are rewritten through their Inlines alike (the
-                // round-2 lesson: replacing the tooltip's whole content draws nothing - no re-hosting here either)
-                foreach (var tb in tbs)
-                {
-                    try { if (FdOurs.TryGetValue(tb, out _)) continue; } catch { }
-                    string t = null; try { t = tb.Text; } catch { }
-                    if (string.IsNullOrEmpty(t)) continue;
-                    string line = FdPlainLine(fd, lo, t);
-                    if (line == null) continue;
-                    PaintLine(tb, line);
+                    if (t == null) continue;
+                    string k = R.S(R.P(t, "Item1"));
+                    int per = R.I(R.P(t, "Item2"));
+                    string line = StorageLine(stock, k, per);
+                    if (ReferenceEquals(line, null)) { lines.Add(t); continue; }   // no accountable stock: the game's plain line, the game's own tuple
+                    lines.Add(Tuple.Create(line, per));
                     if (first == null) first = line;
-                    painted++;
                 }
+                if (lines.Count == 0) return;
+                __result = lines;
+                TraceLimited("fd-da", 20f, "loadout hints: DisplayAmounts rebuilt - " + lines.Count + " line(s), first '" + first + "'");
             }
-            return painted;
+            catch (Exception e) { TraceLimited("fd-da2", 30f, "loadout hints: DisplayAmounts postfix: " + e.Message); }
         }
 
-        /// <summary>One line painted into the shown tooltip: one Run over a cleared Inlines - the way that renders in
-        /// this Noesis (the kit's run texts in the bottom panel's tooltips, the tab's (i) in the tab's bound title).
-        /// A line already carrying ours stays alone (the 0.25 s repaint keeps it true otherwise); TextBlock.Text is
-        /// only the last resort for a block without Inlines at all.</summary>
-        static void PaintLine(TextBlock tb, string line)
+        /// <summary>The flight deck whose window owns this loadout: the view models of the open Flight Deck windows are
+        /// walked for the loadout among the vehicles' loadouts (by reference); with one window alive its deck answers
+        /// for a loadout the walk missed (a popup-bound list). Null elsewhere: no window (a closed one, the mission
+        /// editor, the campaign screens) - the game's own text stays.</summary>
+        static object FdOfLoadout(object lo)
         {
-            if (tb == null || string.IsNullOrEmpty(line)) return;
-            try
+            for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].IsAlive) FdVms.RemoveAt(i);
+            object only = FdVms.Count == 1 ? FdVms[0].Target : null;
+            foreach (var w in FdVms)
             {
-                var il = tb.Inlines;
-                if (il.Count == 1)
+                var vm = w.Target;
+                if (vm == null) continue;
+                var fd = R.P(vm, "FlightDeck");
+                if (fd == null) continue;
+                var vobs = R.F(fd, "_vehiclesOnBoard") as IEnumerable;
+                if (vobs == null) continue;
+                foreach (var vob in vobs)
                 {
-                    var r = il[0] as Run;
-                    if (r != null && r.Text == line) return;
+                    var los = R.F(vob, "_loadouts") as IList;
+                    if (los == null) continue;
+                    foreach (var l in los) if (ReferenceEquals(l, lo)) return fd;
                 }
-                il.Clear();
-                il.Add(new Run(line));
-                if (!FdOurs.TryGetValue(tb, out _)) FdOurs.Add(tb, tb);
-                return;
             }
-            catch (Exception e) { TraceLimited("fd-line", 30f, "flight deck tooltip line: " + e.Message); }
-            try { tb.Text = line; } catch { }
+            return only == null ? null : R.P(only, "FlightDeck");
         }
 
-        /// <summary>The storage line for one of the game's plain lines ("name x count"): null unless the left side is
-        /// the shown name of an ammunition the loadout carries - the loadout's own name ("1 x ASWHunter") carries an
-        /// " x " too and never counts.</summary>
-        static string FdPlainLine(object fd, object lo, string t)
+        /// <summary>The storage line for one of the loadout's weapons: what the aircraft carries against what the loadout
+        /// needs, with the ship's magazine behind it - "name x 1 (15/16 in storage)" when the magazine covers the
+        /// loadout, "name x 24/36 (0/24 in storage)" when it does not. THE STOCK IS ACCOUNTED BY SUPPLY CATEGORY (the
+        /// keys of FlightDeck._accountableAmmunition are the General/SupplyCategory of each ammunition, not the weapon
+        /// names - rounds 5-9 looked a weapon name up there and the "in storage" never came up), resolved through the
+        /// game's own Utils.GetAmmoLoadInfo (CatOf, cached by the game). A weapon with no category (the general points
+        /// buy it) keeps the game's plain line: null comes back and the caller keeps the game's own tuple.</summary>
+        static string StorageLine(IDictionary stock, string k, int per)
         {
-            int x = t.IndexOf(" x ", StringComparison.Ordinal);
-            if (x <= 0) return null;
-            string left = t.Substring(0, x).Trim();
-            var amounts = R.P(lo, "DisplayAmounts") as IEnumerable;
-            if (amounts == null) return null;
-            foreach (var a in amounts)
-            {
-                if (a == null) continue;
-                try
-                {
-                    string k = R.S(R.P(a, "Item1"));
-                    if (AmmoShown(k) != left) continue;
-                    return StorageLine(fd, k, R.I(R.P(a, "Item2")));
-                }
-                catch { }
-            }
-            return null;
-        }
-
-        static void CollectTexts(DependencyObject root, List<TextBlock> into, int budget)
-        {
-            var stack = new Stack<DependencyObject>();
-            stack.Push(root);
-            while (stack.Count > 0 && budget-- > 0)
-            {
-                var e = stack.Pop();
-                var tb = e as TextBlock;
-                if (tb != null) into.Add(tb);
-                int n = VisualTreeHelper.GetChildrenCount(e);
-                for (int k = 0; k < n; k++) { var c = VisualTreeHelper.GetChild(e, k); if (c != null) stack.Push(c); }
-            }
-        }
-
-        /// <summary>A Tuple&lt;string, int&gt;: one entry of the loadout's DisplayAmounts (the weapon's key and the count
-        /// the aircraft carries of it).</summary>
-        static bool IsAmountPair(object dc)
-        {
-            var t = dc.GetType();
-            if (!t.IsGenericType || t.Name != "Tuple`2") return false;
-            var a = t.GetGenericArguments();
-            return a.Length == 2 && a[0] == typeof(string) && a[1] == typeof(int);
-        }
-
-        /// <summary>One weapon line in the owner's storage format: what the aircraft carries against what the loadout needs,
-        /// with the ship's magazine behind it - "name x 1 (15/16 in storage)" when the magazine covers the loadout, "name x
-        /// 24/36 (0/24 in storage)" when it does not. A weapon the ship stores nothing of keeps the game's plain line.</summary>
-        static string StorageLine(object fd, string k, int per)
-        {
-            var stock = fd == null ? null : R.F(fd, "_accountableAmmunition") as IDictionary;
-            int have = stock != null && stock.Contains(k) ? Math.Max(0, R.I(stock[k])) : -1;   // -1: the ship stores none of it
+            string cat = CatOf(k);
+            if (cat == null) return null;
             string name = AmmoShown(k);
-            if (have < 0) return name + " x " + per;
+            int have = stock != null && stock.Contains(cat) ? Math.Max(0, R.I(stock[cat])) : 0;
             if (have >= per) return name + " x " + per + " (" + (have - per) + "/" + have + " " + Loc.T("fd.inStorage") + ")";
             return name + " x " + have + "/" + per + " (0/" + have + " " + Loc.T("fd.inStorage") + ")";
         }
 
-        /// <summary>The whole text of a loadout's hint, for the closed picker and for a tooltip whose lines could not be
-        /// painted one by one (an unknown layout): the loadout's weapon lines in the owner's storage format (StorageLine),
-        /// then the preparation time and the combat radius with the game's own interface strings.</summary>
+        /// <summary>The whole text of a loadout's hint, for the closed picker (the mod's own tooltip under the mouse):
+        /// the loadout's weapon lines in the owner's storage format (StorageLine; a weapon the ship does not account
+        /// keeps the game's plain "name x per"), then the preparation time and the combat radius with the game's own
+        /// interface strings.</summary>
         static string GameRowText(object fd, object lo)
         {
             if (lo == null) return null;
             try
             {
                 var sb = new StringBuilder();
+                var stock = fd == null ? null : R.F(fd, "_accountableAmmunition") as IDictionary;
                 var amounts = R.P(lo, "DisplayAmounts") as IEnumerable;
                 if (amounts != null)
                     foreach (var t in amounts)
                     {
                         if (t == null) continue;
-                        sb.Append(StorageLine(fd, R.S(R.P(t, "Item1")), R.I(R.P(t, "Item2")))).Append('\n');
+                        string k = R.S(R.P(t, "Item1"));
+                        int per = R.I(R.P(t, "Item2"));
+                        string line = StorageLine(stock, k, per) ?? (AmmoShown(k) + " x " + per);
+                        sb.Append(line).Append('\n');
                     }
                 sb.Append(GameUiText("flightdeckloadoutpreptime", "fd.prepTime")).Append(' ')
                   .Append(R.S(R.P(lo, "DisplayReadyUpDuration"))).Append('\n');
@@ -912,17 +713,6 @@ namespace AlternativeWeaponsControl
                 return sb.ToString().TrimEnd('\n');
             }
             catch (Exception e) { TraceLimited("fd-gamerow", 30f, "flight deck row game text: " + e.Message); return null; }
-        }
-
-        /// <summary>The flight deck behind an opened tooltip, for the repaints while it stays open.</summary>
-        static object FdBehind(ToolTip tt, Popup pop)
-        {
-            DependencyObject pt = null;
-            if (tt != null) pt = tt.PlacementTarget as DependencyObject;
-            else if (pop != null) pt = R.V(pop, "PlacementTarget") as DependencyObject;
-            var fd = pt != null ? FdOf(pt) : null;
-            if (fd == null) { var vm = FdAnyVm(); fd = vm == null ? null : R.P(vm, "FlightDeck"); }
-            return fd;
         }
 
         static Type _fdLangHandler, _fdLangSingleton;
@@ -951,43 +741,9 @@ namespace AlternativeWeaponsControl
             return Loc.T(fallbackKey);
         }
 
-        /// <summary>The flight deck of the window the element belongs to: up the visual tree to a FlightDeckViewModel (a popup's
-        /// content hangs on its own root: its placement target / parent is followed).</summary>
-        static object FdOf(DependencyObject start)
-        {
-            DependencyObject up = start;
-            for (int i = 0; up != null && i < 16; i++)
-            {
-                var fe = up as FrameworkElement;
-                if (fe != null)
-                {
-                    var dc = fe.DataContext;
-                    if (dc != null && dc.GetType().Name == "FlightDeckViewModel") return R.P(dc, "FlightDeck");
-                }
-                if (up is Popup)
-                {
-                    DependencyObject next = null;
-                    try { next = R.V(up, "PlacementTarget") as DependencyObject; } catch { }
-                    if (next == null) next = VisualTreeHelper.GetParent(up);
-                    up = next;
-                    continue;
-                }
-                up = VisualTreeHelper.GetParent(up);
-            }
-            return null;
-        }
-
-        /// <summary>The flight deck view model of the one flight deck window that is open (the fallback of the rows that hang on a
-        /// popup root: there is one window at a time).</summary>
-        static object FdAnyVm()
-        {
-            for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].IsAlive) FdVms.RemoveAt(i);
-            return FdVms.Count == 1 ? FdVms[0].Target : null;
-        }
-
-        /// <summary>The tooltip of a hover target that rebuilds while it is shown (the numbers change: the same scheme as the gun
-        /// tooltips). Used for the closed picker and the (i) of the tab; the rows' tooltips are the game's own (FdTipOpened
-        /// paints the lines of the shown instance).</summary>
+        /// <summary>The tooltip of a hover target that rebuilds while it is shown (the numbers change: the same scheme as
+        /// the gun tooltips). Used for the closed picker and the (i) of the tab; the rows' tooltips need none of this -
+        /// they are the game's own, built from the patched DisplayAmounts.</summary>
         static void FdTip(FrameworkElement el, Func<string> text)
         {
             el.MouseEnter += delegate
@@ -1007,7 +763,8 @@ namespace AlternativeWeaponsControl
             el.MouseLeave += delegate { if (ReferenceEquals(_fdTipOwner, el)) { _fdTip = null; _fdTipOwner = null; } };
         }
 
-        /// <summary>Called from Update: refreshes the shown flight deck hint and the opened loadout tooltips.</summary>
+        /// <summary>Called from Update: refreshes the shown flight deck hint of the closed picker and of the tab's (i)
+        /// while they are up (the numbers move under a launch).</summary>
         static void FdTipStep(float now)
         {
             var tb = _fdTip;
@@ -1020,31 +777,6 @@ namespace AlternativeWeaponsControl
                     else { var s = _fdTipText(); if (!string.IsNullOrEmpty(s) && tb.Text != s) tb.Text = s; }
                 }
                 catch (Exception ex) { TraceLimited("fd-tipr", 30f, "flight deck tooltip refresh: " + ex.Message); _fdTip = null; }
-            }
-            FdOpenTipsStep(now);
-        }
-
-        /// <summary>The opened loadout tooltips: repainted while they stay up (their containers can come late - the first
-        /// ticks after the open - and the ship's numbers move under a launch); a closed one is dropped after a few ticks.</summary>
-        static void FdOpenTipsStep(float now)
-        {
-            for (int i = FdOpenTips.Count - 1; i >= 0; i--)
-            {
-                var t = FdOpenTips[i];
-                var tt = t.Tool == null ? null : t.Tool.Target as ToolTip;
-                var pop = t.Pop == null ? null : t.Pop.Target as Popup;
-                var lo = t.Lo.Target;
-                if ((tt == null && pop == null) || lo == null) { FdOpenTips.RemoveAt(i); continue; }
-                try
-                {
-                    bool open = tt != null ? tt.IsOpen : pop.IsOpen;
-                    if (!open) { if (++t.ClosedTicks > 3) FdOpenTips.RemoveAt(i); continue; }
-                    t.ClosedTicks = 0;
-                    if (now < t.Next) continue;
-                    t.Next = now + 0.25f;
-                    PaintFdTip(tt != null ? tt.Content as FrameworkElement : pop.Child as FrameworkElement, FdBehind(tt, pop), lo, tt, out _);
-                }
-                catch (Exception ex) { TraceLimited("fd-openstep", 30f, "flight deck tooltip repaint: " + ex.Message); FdOpenTips.RemoveAt(i); }
             }
         }
 

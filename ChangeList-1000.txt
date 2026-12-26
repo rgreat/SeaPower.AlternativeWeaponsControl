@@ -1,4 +1,5 @@
 Version 2.2.0
+- Reworked: the hints are no longer painted - Loadout.get_DisplayAmounts is patched (the owner's order), the game renders the storage lines itself; the deck stock is keyed by supply category, not weapon name (the rounds 5-9 bug); the ToolTip.Opened paint machinery is deleted.
 - Fixed: the hints landed but never rendered (trace said "rebuilt", vanilla on screen): a bound Text ignores a local TextBlock.Text write in Noesis. Lines go through their Inlines now (one Run over a cleared Inlines - the way the kit's runs and the tab's (i) render); plain layouts per line; the content swap is gone.
 - Fixed: the (i)/picker hints were gone (a plain object in a Noesis Tag threw); marks ride a C# table; rows recognized by data contexts or weapon lines; traced.
 - Fixed: the row hints were vanilla - the tooltip is made NEW at every hover; ToolTip.Opened rebuilds the lines IN PLACE ("UGMT-1 x 1 (15/16 in storage)" / "RGB-NM-1 x 24/36 (0/24 in storage)"); prep time and radius stay the game's.
