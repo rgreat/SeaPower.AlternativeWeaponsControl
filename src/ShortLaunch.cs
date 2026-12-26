@@ -560,10 +560,35 @@ namespace AlternativeWeaponsControl
         // (the general points buy it) - or a category shared by several weapons (the loadout's dictionary sums them,
         // no honest per-weapon split of the stock exists) - keeps the game's plain line. The closed picker keeps the
         // mod's own tooltip (FdTip, GameRowText); the ToolTip.Opened paint machinery of the rounds 7-9 stays deleted.
+        // Round 12 (the owner: "похоже хинты не обновляются вовремя при переключении активного корабля") - the rows'
+        // resolver FdOfLoadout answered from a STALE deck: the view models it may use (FdVms) were registered only
+        // through the picker's Loaded door, and the Unit Status window re-points to the selected ship WITHOUT
+        // reloading its tab visuals - the new ship's view model never wandered in, and with one stale model alive
+        // the single-window fallback answered for ANY loadout with the PREVIOUS ship's magazine. Now a sighting has
+        // a timestamp (FdVmRef.Seen): the exact-reference walk stays over every alive model (a reference match is
+        // always honest), the fallback answers only for a model SEEN in the last 2 s, and two fresh doors feed the
+        // registry - the tab re-sees its flight deck view model every 0.5 s (FdTabVmSeen, two property reads off the
+        // window's own view model, no tree walk) and the picker re-sees its DataContext at every read of its tip.
         static readonly ConditionalWeakTable<object, object> FdTipHooked = new ConditionalWeakTable<object, object>();   // the picker -> itself
-        static readonly List<WeakReference> FdVms = new List<WeakReference>();   // the flight deck windows seen (their view models)
+        /// <summary>A flight deck view model seen alive and the moment of the last sighting: the rows' resolver
+        /// (FdOfLoadout) answers off THESE, so a sighting must be fresh - the deck of a window that has gone (another
+        /// ship selected) must not keep answering with its magazine (round 12).</summary>
+        sealed class FdVmRef { public WeakReference Ref; public float Seen; }
+        static readonly List<FdVmRef> FdVms = new List<FdVmRef>();   // the flight deck windows seen (their view models)
         static TextBlock _fdTip; static Func<string> _fdTipText; static FrameworkElement _fdTipOwner; static float _fdTipNext;
         static bool _fdHandlersIn;
+
+        /// <summary>Registers a flight deck view model (or refreshes the sighting of a known one); the dead entries
+        /// go. True when the view model is new here.</summary>
+        static bool FdVmSeen(object vm)
+        {
+            if (vm == null) return false;
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].Ref.IsAlive) FdVms.RemoveAt(i);
+            foreach (var r in FdVms) if (ReferenceEquals(r.Ref.Target, vm)) { r.Seen = now; return false; }
+            FdVms.Add(new FdVmRef { Ref = new WeakReference(vm), Seen = now });
+            return true;
+        }
         /// <summary>The mod's own tooltip texts, marked on the C# side. A plain System.Object must NEVER go into a Noesis
         /// Tag: the engine answers "Unable to create an instance of 'System.Object'" and the tooltip never comes up at all
         /// (the round-8 lesson: the (i) and the closed picker's hints died of exactly that in round 7; strings and boxed
@@ -599,13 +624,13 @@ namespace AlternativeWeaponsControl
                 if (sel == null || sel.GetType().Name != "Loadout") return;   // the aircraft type / squadron / callsign boxes stay alone
                 FdTipHooked.Add(combo, combo);
                 Trace("flight deck: the loadout picker hint is on");
-                for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].IsAlive) FdVms.RemoveAt(i);
-                bool seen = false;
-                foreach (var w in FdVms) if (ReferenceEquals(w.Target, dc)) { seen = true; break; }
-                if (!seen) FdVms.Add(new WeakReference(dc));
+                FdVmSeen(dc);
                 FdTip(combo, delegate
                 {
                     var vm = combo.DataContext;
+                    // the window may have re-pointed to another ship since its Loaded (the tip itself reads the deck
+                    // fresh, but the rows' resolver FdOfLoadout needs a fresh sighting of the view model too)
+                    FdVmSeen(vm);
                     var lo = vm == null ? null : R.P(vm, "SelectedLoadout");
                     return lo == null ? null : GameRowText(R.P(vm, "FlightDeck"), lo);
                 });
@@ -656,16 +681,19 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>The flight deck whose window owns this loadout: the view models of the open Flight Deck windows are
-        /// walked for the loadout among the vehicles' loadouts (by reference); with one window alive its deck answers
-        /// for a loadout the walk missed (a popup-bound list). Null elsewhere: no window (a closed one, the mission
-        /// editor, the campaign screens) - the game's own text stays.</summary>
+        /// walked for the loadout among the vehicles' loadouts (by reference; a reference match is always honest, no
+        /// matter how old the sighting is). With one FRESH window alive its deck answers for a loadout the walk missed
+        /// (a popup-bound list); a STALE model (not re-seen for 2 s: the window went, another ship is selected) does
+        /// not answer any more - round 12, the hints used to keep the previous ship's numbers after a ship switch.
+        /// Null elsewhere: no window (a closed one, the mission editor, the campaign screens) - the game's own text
+        /// stays.</summary>
         static object FdOfLoadout(object lo)
         {
-            for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].IsAlive) FdVms.RemoveAt(i);
-            object only = FdVms.Count == 1 ? FdVms[0].Target : null;
-            foreach (var w in FdVms)
+            for (int i = FdVms.Count - 1; i >= 0; i--) if (!FdVms[i].Ref.IsAlive) FdVms.RemoveAt(i);
+            FdVmRef only = FdVms.Count == 1 ? FdVms[0] : null;
+            foreach (var r in FdVms)
             {
-                var vm = w.Target;
+                var vm = r.Ref.Target;
                 if (vm == null) continue;
                 var fd = R.P(vm, "FlightDeck");
                 if (fd == null) continue;
@@ -678,7 +706,13 @@ namespace AlternativeWeaponsControl
                     foreach (var l in los) if (ReferenceEquals(l, lo)) return fd;
                 }
             }
-            return only == null ? null : R.P(only, "FlightDeck");
+            if (only == null) return null;
+            if (UnityEngine.Time.realtimeSinceStartup - only.Seen > 2f)
+            {
+                TraceLimited("fd-stale", 30f, "loadout hints: the deck of a window that has gone does not answer any more (the hints follow the selected ship)");
+                return null;
+            }
+            return R.P(only.Ref.Target, "FlightDeck");
         }
 
         /// <summary>The storage line for one of the loadout's weapons - the owner's round-11 format, ALWAYS with both
@@ -801,7 +835,7 @@ namespace AlternativeWeaponsControl
         // Weapons tab: a tooltip with the whole magazine of the ship - the general ammunition points (the game's
         // FlightDeck_AmmoCapacity value: on board / maximum) and every accounted ammunition type (on board / maximum). The
         // numbers rebuild under the mouse, and the tab is found again when the window re-points to another ship.
-        sealed class FdTabState { public TextBlock Tb; public float Next; }
+        sealed class FdTabState { public TextBlock Tb; public float Next; public float NextVm; }
         static readonly ConditionalWeakTable<object, FdTabState> FdTabStates = new ConditionalWeakTable<object, FdTabState>();
 
         static void FdTabStep(FrameworkElement usv, object status, float now)
@@ -809,6 +843,7 @@ namespace AlternativeWeaponsControl
             if (_inst == null || _inst._ustType == null) return;
             FdTabState st;
             if (!FdTabStates.TryGetValue(usv, out st)) { st = new FdTabState(); FdTabStates.Add(usv, st); }
+            FdTabVmSeen(status, now, st);   // round 12: the rows' hints follow the ship switch
             if (st.Tb != null)
             {
                 try { if (VisualTreeHelper.GetParent(st.Tb) != null) return; } catch { }
@@ -839,6 +874,26 @@ namespace AlternativeWeaponsControl
                 for (int k = n - 1; k >= 0; k--) { var c = VisualTreeHelper.GetChild(e, k); if (c != null) stack.Push(c); }
             }
             if (st.Tb != null) DecorateFdTab(st.Tb, status);
+        }
+
+        /// <summary>The tab's own door into the rows' hint registry (round 12): the Unit Status window re-points to the
+        /// selected ship WITHOUT reloading its tab visuals, so the picker's Loaded door (FdComboLoaded) fires once for
+        /// the first ship only - the rows' resolver FdOfLoadout would keep answering from the previous ship's deck
+        /// ("хинты не обновляются вовремя при переключении активного корабля"). Re-seen here every 0.5 s: the flight
+        /// deck view model of the tab the window currently shows - two property reads off the window's own view model
+        /// (the same road ShipAmmoText takes; no tree walk).</summary>
+        static void FdTabVmSeen(object status, float now, FdTabState st)
+        {
+            if (now < st.NextVm) return;
+            st.NextVm = now + 0.5f;
+            try
+            {
+                var tab = status == null ? null : R.P(status, "FlightDeckTab");
+                var vm = tab == null ? null : R.P(tab, "Content");
+                if (vm != null && vm.GetType().Name == "FlightDeckViewModel" && FdVmSeen(vm))
+                    TraceLimited("fd-tabvm", 30f, "flight deck: the tab's deck view model is in (the rows' hints follow the selected ship)");
+            }
+            catch { }
         }
 
         /// <summary>The (i) icon in the tab's title, its tooltip is the ship's magazine (ShipAmmoText): kept when the game
