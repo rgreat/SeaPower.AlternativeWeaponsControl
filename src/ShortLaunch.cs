@@ -509,7 +509,9 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>A short launch can drive the loadout availability counters below zero (the game divides the stock by the per-aircraft
-        /// need): back to 0, so the picker shows no odd negative numbers.</summary>
+        /// need): back to 0, so the picker shows no odd negative numbers. Round 13: the postfix is also THE event the
+        /// shown flight deck tips (the closed picker's, the tab's (i)) refresh on - UpdateLoadoutsAvailability is the
+        /// game's own "the loadout data has changed" signal (a launch, a rearm, a preparation step); no timers.</summary>
         static void AvailPostfix(object __instance)
         {
             try
@@ -527,6 +529,7 @@ namespace AlternativeWeaponsControl
                         if (av != null && R.I(R.P(av, "Value")) < 0) R.SetP(av, "Value", 0);
                     }
                 }
+                FdTipRefresh();   // event-driven tip refresh (round 13)
             }
             catch (Exception e) { TraceLimited("fd-avail", 30f, "flight deck availability clamp: " + e.Message); }
         }
@@ -575,7 +578,7 @@ namespace AlternativeWeaponsControl
         /// ship selected) must not keep answering with its magazine (round 12).</summary>
         sealed class FdVmRef { public WeakReference Ref; public float Seen; }
         static readonly List<FdVmRef> FdVms = new List<FdVmRef>();   // the flight deck windows seen (their view models)
-        static TextBlock _fdTip; static Func<string> _fdTipText; static FrameworkElement _fdTipOwner; static float _fdTipNext;
+        static TextBlock _fdTip; static Func<string> _fdTipText; static FrameworkElement _fdTipOwner;
         static bool _fdHandlersIn;
 
         /// <summary>Registers a flight deck view model (or refreshes the sighting of a known one); the dead entries
@@ -650,9 +653,20 @@ namespace AlternativeWeaponsControl
         /// Item1 - "shown name x loaded/need (rest/have left in storage)" - and the count stays Item2 (the edited
         /// template no longer renders it; it stays honest for any other reader of the property). The game's name
         /// converter passes an unknown string through, so the line renders as built. No deck behind the loadout (the
-        /// mission editor, the campaign lists) - the game's own list stays untouched.</summary>
+        /// mission editor, the campaign lists) - the game's own list stays untouched.
+        /// Round 13: the mod's OWN reader (GameRowText) gets the RAW game list (the _fdDaInner guard - the rewritten
+        /// Item1 fed back as a weapon key built "our line x per", the owner's screenshot of the picker's hint); a list
+        /// is returned as the SAME instance while its content stands (the game re-reads the property from its own
+        /// 5 s flight deck refresh, RefreshNightWarnings - a fresh instance each time made Noesis regenerate the open
+        /// tooltip's containers, the owner: "хинты периодически подергиваются. обойдись без таймеров перерисовки.
+        /// работай событийно"); a real content change refreshes the shown tips once, by the event (FdTipRefresh).</summary>
+        static bool _fdDaInner;   // a mod-internal read of DisplayAmounts is on the stack: the postfix keeps off
+        sealed class DaCacheEntry { public List<Tuple<string, int>> List; }
+        static readonly ConditionalWeakTable<object, DaCacheEntry> DaCache = new ConditionalWeakTable<object, DaCacheEntry>();
+
         static void DisplayAmountsPostfix(object __instance, ref List<Tuple<string, int>> __result)
         {
+            if (_fdDaInner) return;   // GameRowText wants the RAW game list, not our rewrite
             if (__result == null || __result.Count == 0) return;
             if (!Enabled) return;
             if (!FdXamlOurs) return;   // the game's template still carries the counter run: our line would render "<line> x <per>" behind it
@@ -674,10 +688,36 @@ namespace AlternativeWeaponsControl
                     if (first == null) first = line;
                 }
                 if (lines.Count == 0) return;
+                DaCacheEntry prev;
+                if (DaCache.TryGetValue(__instance, out prev) && prev != null && SameLines(prev.List, lines))
+                {
+                    __result = prev.List;   // the content stands: the same instance - the binding re-reads rebuild nothing
+                    return;
+                }
+                DaCache.Remove(__instance);
+                DaCache.Add(__instance, new DaCacheEntry { List = lines });
                 __result = lines;
                 TraceLimited("fd-da", 20f, "loadout hints: DisplayAmounts rebuilt - " + lines.Count + " line(s), first '" + first + "'");
+                FdTipRefresh();   // the storage numbers really moved: the open tips follow, by the event
             }
             catch (Exception e) { TraceLimited("fd-da2", 30f, "loadout hints: DisplayAmounts postfix: " + e.Message); }
+        }
+
+        /// <summary>Line-for-line equality of two rewritten lists (Item1 ordinal, Item2): the identity of the list
+        /// the game binds stays stable while the numbers stand.</summary>
+        static bool SameLines(List<Tuple<string, int>> a, List<Tuple<string, int>> b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+            {
+                var ta = a[i]; var tb = b[i];
+                if ((ta == null) != (tb == null)) return false;
+                if (ta == null) continue;
+                if (!string.Equals(R.S(R.P(ta, "Item1")), R.S(R.P(tb, "Item1")), StringComparison.Ordinal)) return false;
+                if (R.I(R.P(ta, "Item2")) != R.I(R.P(tb, "Item2"))) return false;
+            }
+            return true;
         }
 
         /// <summary>The flight deck whose window owns this loadout: the view models of the open Flight Deck windows are
@@ -738,7 +778,11 @@ namespace AlternativeWeaponsControl
         /// <summary>The whole text of a loadout's hint, for the closed picker (the mod's own tooltip under the mouse):
         /// the loadout's weapon lines in the owner's storage format (StorageLine; a weapon the ship does not account
         /// keeps the game's plain "name x per"), then the preparation time and the combat radius with the game's own
-        /// interface strings.</summary>
+        /// interface strings. Round 13: the DisplayAmounts read goes through the _fdDaInner guard - the postfix keeps
+        /// off, the RAW game list comes back; since round 11 the rewritten Item1 IS the whole storage text, and the
+        /// old read fed it back as a weapon key: CatOf missed, the plain-line fallback appended " x per" again - the
+        /// picker's hint read "UMGT-1 x 1/1 (14/15 left in storage) x 1" (the owner's screenshot: "ты забыл исправить
+        /// хинт к самому контролу loadout. там не верный текст").</summary>
         static string GameRowText(object fd, object lo)
         {
             if (lo == null) return null;
@@ -746,7 +790,7 @@ namespace AlternativeWeaponsControl
             {
                 var sb = new StringBuilder();
                 var stock = fd == null ? null : R.F(fd, "_accountableAmmunition") as IDictionary;
-                var amounts = R.P(lo, "DisplayAmounts") as IEnumerable;
+                var amounts = DisplayAmountsRaw(lo) as IEnumerable;
                 if (amounts != null)
                     foreach (var t in amounts)
                     {
@@ -763,6 +807,15 @@ namespace AlternativeWeaponsControl
                 return sb.ToString().TrimEnd('\n');
             }
             catch (Exception e) { TraceLimited("fd-gamerow", 30f, "flight deck row game text: " + e.Message); return null; }
+        }
+
+        /// <summary>The RAW game list of DisplayAmounts: one property read with the postfix guard up (see
+        /// DisplayAmountsPostfix; the guard is try/finally-cleaned, the UI thread is the only writer).</summary>
+        static object DisplayAmountsRaw(object lo)
+        {
+            _fdDaInner = true;
+            try { return R.P(lo, "DisplayAmounts"); }
+            finally { _fdDaInner = false; }
         }
 
         static Type _fdLangHandler, _fdLangSingleton;
@@ -791,8 +844,8 @@ namespace AlternativeWeaponsControl
             return Loc.T(fallbackKey);
         }
 
-        /// <summary>The tooltip of a hover target that rebuilds while it is shown (the numbers change: the same scheme as
-        /// the gun tooltips). Used for the closed picker and the (i) of the tab; the rows' tooltips need none of this -
+        /// <summary>The tooltip of a hover target whose text is rebuilt at every ENTER of the mouse (fresh numbers at
+        /// every hover). Used for the closed picker and the (i) of the tab; the rows' tooltips need none of this -
         /// they are the game's own, built from the patched DisplayAmounts.</summary>
         static void FdTip(FrameworkElement el, Func<string> text)
         {
@@ -806,28 +859,31 @@ namespace AlternativeWeaponsControl
                     FdOurs.Add(tb, tb);   // the plain-object Tag killed the tooltip in round 7 ("Unable to create an instance of 'System.Object'"): the mark rides a C# table now
                     ToolTipService.SetToolTip(el, tb);
                     ToolTipService.SetShowDuration(el, int.MaxValue);
-                    _fdTip = tb; _fdTipText = text; _fdTipOwner = el; _fdTipNext = 0f;
+                    _fdTip = tb; _fdTipText = text; _fdTipOwner = el;
                 }
                 catch (Exception ex) { TraceLimited("fd-tip", 30f, "flight deck tooltip: " + ex.Message); }
             };
             el.MouseLeave += delegate { if (ReferenceEquals(_fdTipOwner, el)) { _fdTip = null; _fdTipOwner = null; } };
         }
 
-        /// <summary>Called from Update: refreshes the shown flight deck hint of the closed picker and of the tab's (i)
-        /// while they are up (the numbers move under a launch).</summary>
-        static void FdTipStep(float now)
+        /// <summary>EVENT-DRIVEN refresh of a shown flight deck tip (the closed picker's, the tab's (i)): called from
+        /// the loadout-data signals - the game's own UpdateLoadoutsAvailability (AvailPostfix) and a real DisplayAmounts
+        /// change - and NEVER on a timer (round 13, the owner: "хинты периодически подергиваются. обойдись без таймеров
+        /// перерисовки. работай событийно" - the 0.25 s rewrite tick of the rounds 7-12 re-rendered the whole tip text
+        /// while the mouse stood still). A stale number between two events is honest vanilla-like behaviour: the next
+        /// hover rebuilds from scratch.</summary>
+        static void FdTipRefresh()
         {
             var tb = _fdTip;
-            if (tb != null && now >= _fdTipNext)
+            if (tb == null || _fdTipText == null) return;
+            try
             {
-                _fdTipNext = now + 0.25f;
-                try
-                {
-                    if (_fdTipOwner != null && !_fdTipOwner.IsMouseOver) { _fdTip = null; _fdTipOwner = null; }
-                    else { var s = _fdTipText(); if (!string.IsNullOrEmpty(s) && tb.Text != s) tb.Text = s; }
-                }
-                catch (Exception ex) { TraceLimited("fd-tipr", 30f, "flight deck tooltip refresh: " + ex.Message); _fdTip = null; }
+                if (_fdTipOwner == null || !_fdTipOwner.IsMouseOver) { _fdTip = null; _fdTipOwner = null; return; }
+                var s = _fdTipText();
+                if (string.IsNullOrEmpty(s)) { ToolTipService.SetToolTip(_fdTipOwner, null); _fdTip = null; _fdTipOwner = null; return; }
+                if (tb.Text != s) tb.Text = s;   // one write per real change: no periodic re-render
             }
+            catch (Exception ex) { TraceLimited("fd-tipr", 30f, "flight deck tooltip refresh: " + ex.Message); _fdTip = null; }
         }
 
         // ------------------------------------------------------------------ the (i) of the Flight Deck tab

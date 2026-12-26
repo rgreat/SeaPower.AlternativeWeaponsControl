@@ -426,7 +426,8 @@ namespace AlternativeWeaponsControl
             try { GunTipStep(UnityEngine.Time.unscaledTime); } catch { }
             try { FdXamlStep(); } catch (Exception e) { Trace("flight deck xaml: " + e.Message); }
             try { FdTipsHookStep(); } catch (Exception e) { Trace("flight deck hints hook: " + e.Message); }
-            try { FdTipStep(UnityEngine.Time.unscaledTime); } catch { }
+            // round 13: FdTipStep (the 0.25 s tip rewrite tick) is gone - the tips refresh by the events
+            // (AvailPostfix / a real DisplayAmounts change), the owner: "обойдись без таймеров перерисовки"
             try { Rgreat.Hub.StatusPanel.Tick(UnityEngine.Time.unscaledTime, Enabled); } catch (Exception e) { Trace("status panel: " + e.Message); }   // also when off: gives the colours back
             if (!Enabled) return;
             try { StatusViewsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("status views: " + e); }
