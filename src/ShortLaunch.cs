@@ -40,6 +40,15 @@ namespace AlternativeWeaponsControl
         // round 7 had put a plain System.Object into the Noesis Tag - the engine answers "Unable to create an instance of
         // 'System.Object'" and the mod's own tooltips never came up (the trace's two "flight deck tooltip:" lines); the
         // marks ride a C# table now, and every door outcome is traced (rate limited) so a silent failure cannot hide.
+        // Round 9 (the owner, build 0300: the hints in loadouts are gone, the elements' hints are the game's own again;
+        // the trace at that shows "the loadout tooltip is in - 2/3 weapon line(s) rebuilt" with no error at all): the
+        // paint DID land, it just never rendered. Rounds 5-8 wrote TextBlock.Text - and a text the game's binding owns
+        // does not give the line up to a local Text write in this Noesis (four rounds of vanilla screenshots, zero
+        // errors). What provably renders here is the INLINE content: the kit's StatusPanel colours and re-texts the runs
+        // of the bottom panel's tooltips, and the tab's (i) is written into the tab's own bound TextBlock through
+        // Inlines - both visible in the game. So PaintLine writes the line as one Run over a cleared Inlines (the tab
+        // decoration's way), and a tooltip whose lines are plain texts gets the same treatment per line - the whole-
+        // content replacement is gone (round 2: a re-hosted ToolTip draws nothing).
         // Hooks (all found by name; a missing member = the feature is off with a warning):
         //   FlightDeckViewModel.Launch / Ready - the prefixes (the window's buttons only: the AI and the automatic missions
         //     (PatrolZone, save loads) call createLaunchTask themselves and keep the game's own rules);
@@ -675,14 +684,17 @@ namespace AlternativeWeaponsControl
             if (fd == null && anchor != null) fd = FdOf(anchor);
             if (fd == null) { var vm = FdAnyVm(); fd = vm == null ? null : R.P(vm, "FlightDeck"); }
             if (fd == null) return "the loadout has no flight deck behind it - " + FdTipWhere(anchor, content);   // a mission editor's loadout list, a campaign screen
-            int painted = PaintFdTip(content, fd, lo, tt);
+            int painted;
+            string first;
+            painted = PaintFdTip(content, fd, lo, tt, out first);
             for (int i = FdOpenTips.Count - 1; i >= 0; i--)
             {
                 var t = FdOpenTips[i];
                 if ((t.Tool != null && !t.Tool.IsAlive) || (t.Pop != null && !t.Pop.IsAlive) || !t.Lo.IsAlive) FdOpenTips.RemoveAt(i);
             }
             FdOpenTips.Add(new FdOpenTip { Tool = tool, Pop = pop, Lo = new WeakReference(lo) });
-            return "the loadout tooltip is in - " + painted + " weapon line(s) rebuilt" + (tool == null ? " (by the popup)" : "");
+            return "the loadout tooltip is in - " + painted + " weapon line(s) rebuilt" + (string.IsNullOrEmpty(first) ? "" : ", first '" + first + "'")
+                 + " - " + FdTipWhere(anchor, content) + (tool == null ? " (by the popup)" : "");
         }
 
         /// <summary>The nearest Loadout up the tree from an element of the tooltip (the placement target or the content):
@@ -752,13 +764,15 @@ namespace AlternativeWeaponsControl
 
         /// <summary>The weapon lines of an opened loadout tooltip, rewritten in place: the text blocks that hang on the
         /// Tuple&lt;string, int&gt; items of the loadout's DisplayAmounts (the same pattern the bottom panel's tooltip lines
-        /// have) get the storage-format line; the preparation time, the combat radius and the name keep the game's own
-        /// bindings. A tooltip whose weapon lines live in plain texts instead (the line's name checked against the
-        /// loadout's own ammunition - the loadout's name "1 x ASWHunter" carries an " x " too and must not count) gets
-        /// the whole rebuilt text as its content once, marked with FdOurs - the vanilla text is never left standing where
-        /// the ship's numbers are known. Returns how many weapon lines were painted.</summary>
-        static int PaintFdTip(FrameworkElement content, object fd, object lo, ToolTip tt)
+        /// have) get the storage-format line THROUGH THEIR INLINES (a Text the game's binding owns does not render from a
+        /// local write - the round-9 lesson; the Inlines do, the kit's runs and the tab's (i) prove it); the preparation
+        /// time, the combat radius and the name keep the game's own bindings. A tooltip whose weapon lines live in plain
+        /// texts instead gets the same per-line rewrite by the line's name checked against the loadout's own ammunition
+        /// (the loadout's name "1 x ASWHunter" carries an " x " too and must not count). Returns how many weapon lines
+        /// were painted, and the first line painted (for the trace).</summary>
+        static int PaintFdTip(FrameworkElement content, object fd, object lo, ToolTip tt, out string first)
         {
+            first = null;
             var tbs = new List<TextBlock>();
             if (content != null) CollectTexts(content, tbs, 300);
             int painted = 0;
@@ -767,52 +781,75 @@ namespace AlternativeWeaponsControl
                 object dc = null;
                 try { dc = tb.DataContext; } catch { }
                 if (dc == null || !IsAmountPair(dc)) continue;
-                tb.Text = StorageLine(fd, R.S(R.P(dc, "Item1")), R.I(R.P(dc, "Item2")));
+                string line = StorageLine(fd, R.S(R.P(dc, "Item1")), R.I(R.P(dc, "Item2")));
+                PaintLine(tb, line);
+                if (first == null) first = line;
                 painted++;
             }
-            if (painted == 0 && tbs.Count > 0 && tt != null)
-            {
-                bool ours = false, lines = false;
+            if (painted == 0 && tbs.Count > 0)
+            {   // a plain-text layout: the game's "name x count" lines are rewritten through their Inlines alike (the
+                // round-2 lesson: replacing the tooltip's whole content draws nothing - no re-hosting here either)
                 foreach (var tb in tbs)
                 {
-                    try { if (FdOurs.TryGetValue(tb, out _)) { ours = true; break; } } catch { }
-                    var t = tb.Text;
-                    if (t != null && IsAmmoLine(fd, lo, t)) { lines = true; break; }
-                }
-                if (lines && !ours)   // once replaced, the text is the mod's: the next repaints keep it
-                {
-                    var nt = new TextBlock { Text = GameRowText(fd, lo), TextWrapping = TextWrapping.NoWrap, MaxWidth = float.PositiveInfinity };
-                    FdOurs.Add(nt, nt);
-                    tt.Content = nt;
+                    try { if (FdOurs.TryGetValue(tb, out _)) continue; } catch { }
+                    string t = null; try { t = tb.Text; } catch { }
+                    if (string.IsNullOrEmpty(t)) continue;
+                    string line = FdPlainLine(fd, lo, t);
+                    if (line == null) continue;
+                    PaintLine(tb, line);
+                    if (first == null) first = line;
+                    painted++;
                 }
             }
             return painted;
         }
 
-        /// <summary>Is the text one of the loadout's weapon lines in the game's plain form ("name x count")? The left
-        /// side must be the shown name of an ammunition the loadout or the ship accounts - the loadout's own name ("1 x
-        /// ASWHunter") carries an " x " too and never counts.</summary>
-        static bool IsAmmoLine(object fd, object lo, string t)
+        /// <summary>One line painted into the shown tooltip: one Run over a cleared Inlines - the way that renders in
+        /// this Noesis (the kit's run texts in the bottom panel's tooltips, the tab's (i) in the tab's bound title).
+        /// A line already carrying ours stays alone (the 0.25 s repaint keeps it true otherwise); TextBlock.Text is
+        /// only the last resort for a block without Inlines at all.</summary>
+        static void PaintLine(TextBlock tb, string line)
+        {
+            if (tb == null || string.IsNullOrEmpty(line)) return;
+            try
+            {
+                var il = tb.Inlines;
+                if (il.Count == 1)
+                {
+                    var r = il[0] as Run;
+                    if (r != null && r.Text == line) return;
+                }
+                il.Clear();
+                il.Add(new Run(line));
+                if (!FdOurs.TryGetValue(tb, out _)) FdOurs.Add(tb, tb);
+                return;
+            }
+            catch (Exception e) { TraceLimited("fd-line", 30f, "flight deck tooltip line: " + e.Message); }
+            try { tb.Text = line; } catch { }
+        }
+
+        /// <summary>The storage line for one of the game's plain lines ("name x count"): null unless the left side is
+        /// the shown name of an ammunition the loadout carries - the loadout's own name ("1 x ASWHunter") carries an
+        /// " x " too and never counts.</summary>
+        static string FdPlainLine(object fd, object lo, string t)
         {
             int x = t.IndexOf(" x ", StringComparison.Ordinal);
-            if (x <= 0) return false;
+            if (x <= 0) return null;
             string left = t.Substring(0, x).Trim();
             var amounts = R.P(lo, "DisplayAmounts") as IEnumerable;
-            if (amounts != null)
-                foreach (var a in amounts)
+            if (amounts == null) return null;
+            foreach (var a in amounts)
+            {
+                if (a == null) continue;
+                try
                 {
-                    if (a == null) continue;
-                    try { if (AmmoShown(R.S(R.P(a, "Item1"))) == left) return true; } catch { }
+                    string k = R.S(R.P(a, "Item1"));
+                    if (AmmoShown(k) != left) continue;
+                    return StorageLine(fd, k, R.I(R.P(a, "Item2")));
                 }
-            var stock = fd == null ? null : R.F(fd, "_accountableAmmunition") as IDictionary;
-            if (stock != null)
-                foreach (DictionaryEntry e in stock)
-                {
-                    var k = e.Key as string;
-                    if (k == null) continue;
-                    try { if (AmmoShown(k) == left) return true; } catch { }
-                }
-            return false;
+                catch { }
+            }
+            return null;
         }
 
         static void CollectTexts(DependencyObject root, List<TextBlock> into, int budget)
@@ -1005,7 +1042,7 @@ namespace AlternativeWeaponsControl
                     t.ClosedTicks = 0;
                     if (now < t.Next) continue;
                     t.Next = now + 0.25f;
-                    PaintFdTip(tt != null ? tt.Content as FrameworkElement : pop.Child as FrameworkElement, FdBehind(tt, pop), lo, tt);
+                    PaintFdTip(tt != null ? tt.Content as FrameworkElement : pop.Child as FrameworkElement, FdBehind(tt, pop), lo, tt, out _);
                 }
                 catch (Exception ex) { TraceLimited("fd-openstep", 30f, "flight deck tooltip repaint: " + ex.Message); FdOpenTips.RemoveAt(i); }
             }
