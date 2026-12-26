@@ -533,24 +533,33 @@ namespace AlternativeWeaponsControl
 
         // ------------------------------------------------------------------ the loadout hints
         // The Flight Deck window's loadout picker and the rows of its open list show the weapon lines with the ship's
-        // numbers in the owner's storage format ("name x 1 (15/16 in storage)" when the ship's magazine covers the
-        // loadout, "name x 24/36 (0/24 in storage)" when it does not); the preparation time and the combat radius stay
+        // numbers in the owner's storage format; the preparation time and the combat radius stay
         // the game's own. Round 10 (the owner: "Ты очень плохо перехватываешь отрисовку. Вместо этого перехвати само
         // создание хинтов и подмени (или пост-обработай) саму функцию создающую текст") - the drawing is not touched at
-        // all any more: the SOURCE of the lines is patched instead. The game's own tooltip XAML
-        // (FlightDeckContentView.xaml, both branches) builds every weapon line as
+        // all any more: the SOURCE of the lines is patched instead. The function creating the text is
+        // SeaPower.Loadout.get_DisplayAmounts (List<Tuple<string,int>>; the game's XAML renders it). Round 11 (the owner:
+        // "игра в своём XAML после имени прибавляет свой счётчик - ... UGMT-1 x 1 (15/16 in storage) x 1 ... все можно
+        // убрать, ты просто плохо старался. можно либо отредактировать xaml либо функцию генератор" + the new format
+        // "RBG-NM-1 x 26/36 (0/26 left in storage)", full magazine: "RBG-NM-1 x 36/36 (14/50 left in storage)") - BOTH
+        // halves are done: (1) THE XAML IS EDITED (FdXaml.cs): the game's two hint files (FlightDeckView.xaml - the
+        // stand-alone window, FlightDeckContentView.xaml - the Unit Status tab's body) build every line as
         // "<Run Item1, AmmunitionNameConverter/> x <Run Item2>" off the ListBox ItemsSource={Binding DisplayAmounts} -
-        // so the function creating the text is SeaPower.Loadout.get_DisplayAmounts. A Harmony postfix rewrites its
-        // result at birth: every line becomes "shown name x per (... in storage)" (the game's name converter passes an
-        // unknown string through, so the line comes up as built), the count stays Item2, and the game itself renders the
-        // hint fresh at every hover - no painted instance can die any more. A loadout with no flight deck behind it
-        // (the mission editor, the campaign screens) keeps the game's own list.
-        // The stock numbers: the deck's magazine is accounted by SUPPLY CATEGORY (the keys of
-        // FlightDeck._accountableAmmunition are the ammunition's General/SupplyCategory, not the weapon names - the
-        // round 5-9 "in storage" never came up because a weapon name was looked up in that dictionary), resolved per
-        // weapon through the game's own Utils.GetAmmoLoadInfo (CatOf); a weapon the ship does not account (the points
-        // model) keeps the game's plain line. The closed picker keeps the mod's own tooltip (FdTip, GameRowText); the
-        // ToolTip.Opened paint machinery of the rounds 7-9 is deleted with its doors.
+        // the literal " x " and the count run are MARKUP, no data can take them away - so the mod ships edited copies of
+        // the two files (xaml/, per build) and swaps the game's NoesisXaml assets' content; the template's line becomes
+        // one bound run - Item1 renders AS BUILT. (2) THE GENERATOR is the DisplayAmounts postfix below: once both files
+        // are ours (FdXamlOurs; before that the vanilla template would paint "<line> x <per>" behind the line) every
+        // line leaves as the whole storage text in Item1 - "shown name x loaded/need (rest/have left in storage)" with
+        // loaded = min(stock, need) - and the game itself renders the hint fresh at every hover. A loadout with no
+        // flight deck of an open Flight Deck window behind it (the mission editor, the campaign screens) keeps the
+        // game's own list.
+        // The stock numbers (the round-11 truth): the deck's magazine is accounted by SUPPLY CATEGORY (the keys of
+        // FlightDeck._accountableAmmunition are the ammunition's General/SupplyCategory, not weapon names) and the
+        // game matches it to the loadout's own dictionary Loadout._accountableAmmunition (AddAmmo fills it per weapon
+        // from the SAME categories; UpdateLoadoutsAvailability divides its values into the deck's stock). So the
+        // category is validated against the LOADOUT's dictionary: a weapon whose category the loadout does not account
+        // (the general points buy it) - or a category shared by several weapons (the loadout's dictionary sums them,
+        // no honest per-weapon split of the stock exists) - keeps the game's plain line. The closed picker keeps the
+        // mod's own tooltip (FdTip, GameRowText); the ToolTip.Opened paint machinery of the rounds 7-9 stays deleted.
         static readonly ConditionalWeakTable<object, object> FdTipHooked = new ConditionalWeakTable<object, object>();   // the picker -> itself
         static readonly List<WeakReference> FdVms = new List<WeakReference>();   // the flight deck windows seen (their view models)
         static TextBlock _fdTip; static Func<string> _fdTipText; static FrameworkElement _fdTipOwner; static float _fdTipNext;
@@ -606,18 +615,22 @@ namespace AlternativeWeaponsControl
 
         // ---------------------------------------------- the source of the rows' hints: DisplayAmounts
         // The game's item tooltip binds its weapon lines to Loadout.DisplayAmounts; the postfix rewrites the list at
-        // birth - the game itself renders the storage lines, at every hover, in its own XAML (see the section header).
+        // birth - the game itself renders the storage lines, at every hover, in its own (edited) XAML (see the
+        // section header and FdXaml.cs). Until the edited XAML is in the game the postfix does nothing.
 
         /// <summary>The loadout whose DisplayAmounts the game has just read (every binding evaluation of every loadout
-        /// tooltip in the game): when a flight deck of an open Flight Deck window owns this loadout, every line leaves
-        /// in the owner's storage format ("name x per (rest/have in storage)", or "name x have/per (0/have in storage)"
-        /// when the magazine does not cover the loadout); the count stays Item2 (the game's XAML appends " x " + Item2
-        /// itself - the name run now carries the whole line). The game's name converter passes an unknown string
-        /// through, so the line renders as built. No deck behind the loadout (the mission editor, the campaign lists)
-        /// - the game's own list stays untouched.</summary>
+        /// tooltip in the game): when a flight deck of an open Flight Deck window owns this loadout AND both of the
+        /// game's hint XAMLs already carry the mod's one-run template (FdXamlOurs - behind the vanilla template our
+        /// line would come up as "&lt;line&gt; x &lt;count&gt;"), every line leaves as the whole storage text in
+        /// Item1 - "shown name x loaded/need (rest/have left in storage)" - and the count stays Item2 (the edited
+        /// template no longer renders it; it stays honest for any other reader of the property). The game's name
+        /// converter passes an unknown string through, so the line renders as built. No deck behind the loadout (the
+        /// mission editor, the campaign lists) - the game's own list stays untouched.</summary>
         static void DisplayAmountsPostfix(object __instance, ref List<Tuple<string, int>> __result)
         {
-            if (!Enabled || __result == null || __result.Count == 0) return;
+            if (__result == null || __result.Count == 0) return;
+            if (!Enabled) return;
+            if (!FdXamlOurs) return;   // the game's template still carries the counter run: our line would render "<line> x <per>" behind it
             try
             {
                 var fd = FdOfLoadout(__instance);
@@ -630,7 +643,7 @@ namespace AlternativeWeaponsControl
                     if (t == null) continue;
                     string k = R.S(R.P(t, "Item1"));
                     int per = R.I(R.P(t, "Item2"));
-                    string line = StorageLine(stock, k, per);
+                    string line = StorageLine(stock, __instance, k, per);
                     if (ReferenceEquals(line, null)) { lines.Add(t); continue; }   // no accountable stock: the game's plain line, the game's own tuple
                     lines.Add(Tuple.Create(line, per));
                     if (first == null) first = line;
@@ -668,21 +681,24 @@ namespace AlternativeWeaponsControl
             return only == null ? null : R.P(only, "FlightDeck");
         }
 
-        /// <summary>The storage line for one of the loadout's weapons: what the aircraft carries against what the loadout
-        /// needs, with the ship's magazine behind it - "name x 1 (15/16 in storage)" when the magazine covers the
-        /// loadout, "name x 24/36 (0/24 in storage)" when it does not. THE STOCK IS ACCOUNTED BY SUPPLY CATEGORY (the
-        /// keys of FlightDeck._accountableAmmunition are the General/SupplyCategory of each ammunition, not the weapon
-        /// names - rounds 5-9 looked a weapon name up there and the "in storage" never came up), resolved through the
-        /// game's own Utils.GetAmmoLoadInfo (CatOf, cached by the game). A weapon with no category (the general points
-        /// buy it) keeps the game's plain line: null comes back and the caller keeps the game's own tuple.</summary>
-        static string StorageLine(IDictionary stock, string k, int per)
+        /// <summary>The storage line for one of the loadout's weapons - the owner's round-11 format, ALWAYS with both
+        /// numbers of the aircraft's bay: "RGB-NM-1 x 26/36 (0/26 left in storage)" when the magazine does not cover
+        /// the loadout, "RGB-NM-1 x 36/36 (14/50 left in storage)" when it does (loaded = min(stock, need), the rest
+        /// rides home). THE CATEGORY IS VALIDATED AGAINST THE LOADOUT'S OWN ACCOUNTING (Loadout._accountableAmmunition,
+        /// the same keys the game's UpdateLoadoutsAvailability divides the deck's stock by): a weapon the loadout does
+        /// not account (the general points buy it) or a category summed from several weapons (the dictionary holds one
+        /// number for them all - no honest per-weapon split of the stock exists) keeps the game's plain line: null
+        /// comes back and the caller keeps the game's own tuple.</summary>
+        static string StorageLine(IDictionary stock, object lo, string k, int per)
         {
             string cat = CatOf(k);
             if (cat == null) return null;
-            string name = AmmoShown(k);
+            var need = lo == null ? null : R.F(lo, "_accountableAmmunition") as IDictionary;
+            if (need == null || !need.Contains(cat)) return null;   // the game does not account the weapon
+            if (R.I(need[cat]) != per) return null;                 // several weapons share the category: no per-weapon split
             int have = stock != null && stock.Contains(cat) ? Math.Max(0, R.I(stock[cat])) : 0;
-            if (have >= per) return name + " x " + per + " (" + (have - per) + "/" + have + " " + Loc.T("fd.inStorage") + ")";
-            return name + " x " + have + "/" + per + " (0/" + have + " " + Loc.T("fd.inStorage") + ")";
+            int loaded = Math.Min(have, per);
+            return AmmoShown(k) + " x " + loaded + "/" + per + " (" + (have - loaded) + "/" + have + " " + Loc.T("fd.inStorage") + ")";
         }
 
         /// <summary>The whole text of a loadout's hint, for the closed picker (the mod's own tooltip under the mouse):
@@ -703,7 +719,7 @@ namespace AlternativeWeaponsControl
                         if (t == null) continue;
                         string k = R.S(R.P(t, "Item1"));
                         int per = R.I(R.P(t, "Item2"));
-                        string line = StorageLine(stock, k, per) ?? (AmmoShown(k) + " x " + per);
+                        string line = StorageLine(stock, lo, k, per) ?? (AmmoShown(k) + " x " + per);
                         sb.Append(line).Append('\n');
                     }
                 sb.Append(GameUiText("flightdeckloadoutpreptime", "fd.prepTime")).Append(' ')

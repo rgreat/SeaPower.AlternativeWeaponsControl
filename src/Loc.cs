@@ -114,7 +114,7 @@ namespace AlternativeWeaponsControl
             D("fd.tipNone", "No accounted ammunition in this loadout.");
             D("fd.tipGeneralLine", "{0}: up to {1} ({2} pts apiece)");
             D("fd.tipGeneralFree", "{0}: free");
-            D("fd.inStorage", "in storage");
+            D("fd.inStorage", "left in storage");
             D("fd.prepTime", "Preparation Time:");
             D("fd.combatRadius", "Combat Radius:");
             // ---- characteristics

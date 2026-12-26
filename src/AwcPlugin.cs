@@ -424,6 +424,7 @@ namespace AlternativeWeaponsControl
             try { PointFireStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("point fire step: " + e.Message); }
             try { GunTargetsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("gun targets: " + e.Message); }
             try { GunTipStep(UnityEngine.Time.unscaledTime); } catch { }
+            try { FdXamlStep(); } catch (Exception e) { Trace("flight deck xaml: " + e.Message); }
             try { FdTipsHookStep(); } catch (Exception e) { Trace("flight deck hints hook: " + e.Message); }
             try { FdTipStep(UnityEngine.Time.unscaledTime); } catch { }
             try { Rgreat.Hub.StatusPanel.Tick(UnityEngine.Time.unscaledTime, Enabled); } catch (Exception e) { Trace("status panel: " + e.Message); }   // also when off: gives the colours back

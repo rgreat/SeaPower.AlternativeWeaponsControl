@@ -1,0 +1,460 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:SeapowerUI"
+             xmlns:sp="clr-namespace:SeaPower"
+             xmlns:i="http://schemas.microsoft.com/expression/2010/interactivity"
+             xmlns:viewModels="clr-namespace:SeapowerUI.ViewModels"
+             xmlns:local1="clr-namespace:SeapowerUI.SceneEdit.Behaviours"
+             xmlns:seapowerUi="clr-namespace:SeapowerUI">
+      <DataTemplate DataType="{x:Type viewModels:FlightDeckViewModel}">
+        <DataTemplate.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.MergedDictionaries>
+                    <ResourceDictionary Source="../../../Campaign/Window.xaml"/>
+                </ResourceDictionary.MergedDictionaries>
+            </ResourceDictionary>
+        </DataTemplate.Resources>
+        <local:Window 
+            Header="{Binding Path=LanguageDictionary[windowsflightdeck],
+                Source={StaticResource LanguageResourceInterface}}" 
+            Template="{StaticResource WindowLayoutNoScroll}"
+            MinWidth="600" 
+            MinHeight="300" 
+            x:Name="PopupFlightDeckWindow">
+            <local:Window.ButtonsTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[dialogpopupclose]}" Width="20" Focusable="False" Padding="0" Margin="0"
+                            CommandParameter="{Binding ElementName=PopupFlightDeckWindow}">
+                            <i:Interaction.Behaviors>
+                                <local1:ButtonCommandBroker Command="{seapowerUi:SeapowerStatic seapowerUi:Window.CloseWindowCommand}"/>
+                            </i:Interaction.Behaviors>
+                            <TextBlock FontWeight="Bold" Text="X"/>
+                        </Button>
+                    </StackPanel>
+                </DataTemplate>
+            </local:Window.ButtonsTemplate>
+            <local:FlightDeckContentView />
+        </local:Window>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type viewModels:FlightDeckEditorViewModel}">
+        <DataTemplate.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.MergedDictionaries>
+                    <ResourceDictionary Source="../../../Campaign/Window.xaml"/>
+                </ResourceDictionary.MergedDictionaries>
+            </ResourceDictionary>
+        </DataTemplate.Resources>
+        <local:Window 
+            Header="{Binding Path=LanguageDictionary[windowsflightdeck],
+                Source={StaticResource LanguageResourceInterface}}" 
+            Template="{StaticResource WindowLayoutNoScroll}"
+            MinWidth="600" 
+            MinHeight="300"
+            MaxWidth="800"
+            MaxHeight="600"
+            x:Name="PopupFlightDeckWindow">
+            <local:Window.ButtonsTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[dialogpopupclose]}" Width="20" Focusable="False" Padding="0" Margin="0"
+                            CommandParameter="{Binding ElementName=PopupFlightDeckWindow}">
+                            <i:Interaction.Behaviors>
+                                <local1:ButtonCommandBroker Command="{seapowerUi:SeapowerStatic seapowerUi:Window.CloseWindowCommand}"/>
+                            </i:Interaction.Behaviors>
+                            <TextBlock FontWeight="Bold" Text="X"/>
+                        </Button>
+                    </StackPanel>
+                </DataTemplate>
+            </local:Window.ButtonsTemplate>
+            <Grid Margin="5" 
+                  MinWidth="600" 
+                  MinHeight="300" 
+                  HorizontalAlignment="Stretch" 
+                  VerticalAlignment="Stretch">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="5"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="0.1*"/>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="0.1*"/>
+                    <ColumnDefinition Width="1.4*"/>
+                    <ColumnDefinition Width="0.1*"/>
+                    <ColumnDefinition Width="0.5*"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding LanguageDictionary[windowscapacity], Source={StaticResource LanguageResourceInterface}}"/>
+                <Grid Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="5">
+                    <ProgressBar Value="{Binding CapacityFraction.Value}" />
+                    <TextBlock HorizontalAlignment="Center" Foreground="{StaticResource Brush.TextBox.ForegroundFocus}">
+                            <Run Text="{Binding AircraftCurrentlyOnBoard}"/> / <Run Text="{Binding MaxAircraftOnBoard}"/>
+                    </TextBlock>
+                </Grid>
+
+                <Rectangle Grid.Row="2" Grid.ColumnSpan="7" Fill="{StaticResource Brush.Window.BackgroundDark}"/>
+                <TabControl Grid.Row="2" Grid.ColumnSpan="7">
+                    <TabItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditorflightdecktabtooltip]}" Header="{Binding LanguageDictionary[flightdeckflightdeck], Source={StaticResource LanguageResourceInterface}}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="5"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="5"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="0.1*"/>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="0.1*"/>
+                                <ColumnDefinition Width="1.4*"/>
+                                <ColumnDefinition Width="0.1*"/>
+                                <ColumnDefinition Width="0.5*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding LanguageDictionary[windowstype], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ComboBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckaircrafttooltip]}" Grid.Row="1" Grid.Column="0" ItemsSource="{Binding AircraftTypes}" IsDropDownOpen="{Binding IsAircraftTypeDropDownOpen, Mode=TwoWay}" SelectedItem="{Binding SelectedAircraftType}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel HorizontalAlignment="Stretch">
+                                            <Button DockPanel.Dock="Left" Style="{StaticResource InfoGlyphButton}" Margin="0,0,4,0" Command="{Binding OpenReferenceCommand}" CommandParameter="{Binding}"
+                                                    ToolTip="{Binding LanguageDictionary[missioneditorunitreferencetooltip], Source={StaticResource LanguageResourceInterface}, FallbackValue='Open the Unit Reference for the selected unit'}"/>
+                                            <TextBlock DockPanel.Dock="Left" Text="{Binding DisplayName}" />
+                                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Text="{Binding Numbers, StringFormat=({0})}" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding LanguageDictionary[windowssquadron], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ComboBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordecksquadrontooltip]}" Grid.Row="1" Grid.Column="2" ItemsSource="{Binding DisplayedSquadrons}" SelectedItem="{Binding SelectedSquadron}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CrewSkillGlyphTemplate}"/>
+                                                <TextBlock Text="{Binding DisplayName}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" HorizontalAlignment="Right" Text="{Binding Numbers, StringFormat=({0})}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Grid.Row="0" Grid.Column="4" Grid.ColumnSpan="3"  Text="{Binding LanguageDictionary[windowsassigned], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ComboBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckvarianttooltip]}" Grid.Row="1" Grid.Column="4" ItemsSource="{Binding AssignedVariants}" SelectedItem="{Binding Assigned}"/>
+                            <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckassignalltooltip]}" Grid.Row="1" Grid.Column="6" Content="{Binding LanguageDictionary[windowsall], Source={StaticResource LanguageResourceInterface}, Converter={StaticResource UppercaseConverter}}" Command="{Binding AssignAllSquadron}" Foreground="{StaticResource Brush.Foreground.Emphasis}"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="{Binding LanguageDictionary[windowsloadout], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ComboBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckloadouttooltip]}" Grid.Row="4" Grid.Column="0" ItemsSource="{Binding DisplayedLoadouts}" IsDropDownOpen="{Binding IsLoadoutDropDownOpen, Mode=TwoWay}" SelectedItem="{Binding SelectedLoadout}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Style="{StaticResource InfoGlyphButton}" Margin="0,0,4,0" Command="{Binding OpenReferenceCommand}" CommandParameter="{Binding}"
+                                                    ToolTip="{Binding LanguageDictionary[missioneditorunitreferencetooltip], Source={StaticResource LanguageResourceInterface}, FallbackValue='Open the Unit Reference for the selected unit'}"/>
+                                            <TextBlock VerticalAlignment="Center" Text="{Binding Name, Converter={StaticResource LoadoutNameConverter}}"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                                <ComboBox.ItemContainerStyle>
+                                    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                                        <Setter Property="ToolTip">
+                                            <Setter.Value>
+                                                <StackPanel Orientation="Vertical">
+                                                    <ListBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditorloadoutcontentstooltip]}" ItemsSource="{Binding DisplayAmounts}">
+                                                        <ListBox.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock>
+                                                                                        <!-- awc: the weapon line is one bound run - the storage text carries the count (AlternativeWeaponsControl) -->
+                                                                                        <Run Text="{Binding Item1, Converter={StaticResource AmmunitionNameConverter}}"/>
+                                                                </TextBlock>
+                                                            </DataTemplate>
+                                                        </ListBox.ItemTemplate>
+                                                    </ListBox>
+                                                    <TextBlock Visibility="{Binding HasCombatRadius, Converter={StaticResource CollapsedConverter}}">
+                                                        <Run Text="{Binding LanguageDictionary[flightdeckcombatradius], Source={StaticResource LanguageResourceInterface}, FallbackValue='Combat Radius:'}"/> <Run Text="{Binding CombatRadiusText}"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ComboBox.ItemContainerStyle>
+                            </ComboBox>
+
+                            <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding LanguageDictionary[windowscallsign], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ComboBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckcallsigntooltip]}" Grid.Row="4" Grid.Column="2" ItemsSource="{Binding DisplayedCallsigns}" SelectedItem="{Binding SelectedCallsign}"/>
+
+                            <!--Button Grid.Row="4" Grid.Column="4" Grid.ColumnSpan="3" Content="{Binding LanguageDictionary[windowslaunch], Source={StaticResource LanguageResourceInterface}, Converter={StaticResource UppercaseConverter}}" Command="{Binding LaunchAirVehicle}" Foreground="{StaticResource Brush.Foreground.Emphasis}"/-->
+
+                            <Grid Grid.Row="4" Grid.Column="4" Grid.ColumnSpan="3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckreadytooltip]}" Grid.Column="0" Command="{Binding ReadyAirVehicle}" Foreground="{StaticResource Brush.Foreground.Emphasis}" Content="{Binding LanguageDictionary[flightdeckreadyup], Source={StaticResource LanguageResourceInterface}, Converter={StaticResource UppercaseConverter}, FallbackValue='Ready'}"/>
+                                <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordecklaunchtooltip]}" Grid.Column="2" Content="{Binding LanguageDictionary[windowslaunch], Source={StaticResource LanguageResourceInterface}, Converter={StaticResource UppercaseConverter}}" Command="{Binding LaunchAirVehicle}" Foreground="{StaticResource Brush.Foreground.Emphasis}"/>
+                            </Grid>
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="7" Text="{Binding LanguageDictionary[windowsflightdecktasks], Source={StaticResource LanguageResourceInterface}}"/>
+                            <ListView ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckstatustooltip]}" Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="7" ItemsSource="{Binding FlightDeckStatus}"
+                          Background="{StaticResource Brush.Window.BackgroundDark}">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Width="Auto" Header="{Binding LanguageDictionary[windowsflightdeckchildgroupname], Source={StaticResource LanguageResourceInterface}}">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Name}"/>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="Auto" Header="{Binding LanguageDictionary[windowsaircraft], Source={StaticResource LanguageResourceInterface}}">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock>
+                                          <Run Text="{Binding FlightDeckAircraftCount}"/>x <Run Text="{Binding Units[0].IniRef, Converter={StaticResource UnitTypeFromRefConverter}, FallbackValue=UNKNOWN}"/>
+                                                    </TextBlock>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="Auto" Header="{Binding LanguageDictionary[windowssquadron], Source={StaticResource LanguageResourceInterface}}">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <ContentControl Content="{Binding Units[0]}" ContentTemplate="{StaticResource CrewSkillGlyphTemplate}"/>
+                                                        <TextBlock Text="{Binding Units[0].VariantAndName.UnitName, FallbackValue=UNKNOWN}"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="Auto" Header="{Binding LanguageDictionary[windowsloadout], Source={StaticResource LanguageResourceInterface}}">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock>
+                                            <Run Text="{Binding Units[0].LoadoutVariantString, Converter={StaticResource LoadoutNameConverter}, FallbackValue=UNKNOWN}"/>
+                                                    </TextBlock>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn Width="Auto" Header="{Binding LanguageDictionary[windowsaction], Source={StaticResource LanguageResourceInterface}}">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremoveflighttooltip]}" Visibility="{Binding RemoveGroupFromFlightDeckCommandVisible, Converter={StaticResource CollapsedConverter}}"
+                                                Content="{Binding RemoveGroupFromFlightDeckCommandLabel}" Command="{Binding RemoveGroupFromFlightDeckCommand}"/>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                        </Grid>
+                    </TabItem>
+
+                    <TabItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckairgrouptooltip]}" Header="{Binding LanguageDictionary[flightdeckairgroup], Source={StaticResource LanguageResourceInterface}}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="5"/>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="5"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Orientation="Horizontal">
+                              <CheckBox Content="{Binding LanguageDictionary[flightdeckcustomairgroup], Source={StaticResource LanguageResourceInterface}}" IsChecked="{Binding CustomAirGroup}">
+                                <CheckBox.ToolTip>
+                                  <ToolTip Content="{Binding LanguageDictionary[flightdeckcustomairgrouptooltip], Source={StaticResource LanguageResourceInterface}}"/>
+                                </CheckBox.ToolTip>
+                              </CheckBox>
+
+                              <CheckBox Margin="10,0,0,0" Visibility="{Binding CustomAirGroup, Converter={StaticResource CollapsedConverter}}" Content="{Binding LanguageDictionary[flightdeckautogenerateammunition], Source={StaticResource LanguageResourceInterface}}" IsChecked="{Binding AutoGenerateAmmunition}">
+                                <CheckBox.ToolTip>
+                                  <ToolTip Content="{Binding LanguageDictionary[flightdeckautogenerateammunitiontooltip], Source={StaticResource LanguageResourceInterface}}"/>
+                                </CheckBox.ToolTip>
+                              </CheckBox>
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="2" Visibility="{Binding CustomAirGroup, Converter={StaticResource CollapsedConverter}}" Background="{StaticResource Brush.ListBox.Background}">
+                                <ItemsControl ItemsSource="{Binding CustomVehiclesOnBoard}" Background="Transparent">
+                                    <ItemsControl.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovealltooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearAllVehicleCommand}" Header="{Binding LanguageDictionary[flightdeckremoveallvehicles], Source={StaticResource LanguageResourceInterface}}"/>
+                                        </ContextMenu>
+                                    </ItemsControl.ContextMenu>
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Vertical"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Margin="5,10,5,5" Padding="5">
+                                                <Border.Style>
+                                                    <Style TargetType="{x:Type Border}">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource Brush.TextBox.BackgroundSelected}"/>
+                                                                <Setter Property="TextElement.Foreground" Value="{DynamicResource Brush.Item.ForegroundOver}"/>
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid>
+                                                    <Grid.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovealltooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearAllVehicleCommand}" Header="{Binding LanguageDictionary[flightdeckremoveallvehicles], Source={StaticResource LanguageResourceInterface}}"/>
+                                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovetypetooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearVehicleTypeCommand}" CommandParameter="{Binding}">
+                                                                <MenuItem.Header>
+                                                                    <TextBlock>
+                                                                <Run Text="{Binding LanguageDictionary[flightdeckremoveallvehicletype], Source={StaticResource LanguageResourceInterface}}"/> <Run Text="{Binding DisplayName}"/>
+                                                                    </TextBlock>
+                                                                </MenuItem.Header>
+                                                            </MenuItem>
+                                                        </ContextMenu>
+                                                    </Grid.ContextMenu>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="5"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
+                                                    <TextBlock FontSize="{StaticResource Font.Size.SubHeader}">
+                                                <Run Text="{Binding DisplayName}"/> x <Run Text="{Binding Numbers}"/>
+                                                    </TextBlock>
+                                                    <ItemsControl Grid.Row="2" ItemsSource="{Binding Squadrons}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <UniformGrid Columns="2"/>
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <StackPanel Orientation="Horizontal" Background="Transparent" Margin="0,0,5,0">
+                                                                    <StackPanel.ContextMenu>
+                                                                        <ContextMenu>
+                                                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovealltooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearAllVehicleCommand}" Header="{Binding LanguageDictionary[flightdeckremoveallvehicles], Source={StaticResource LanguageResourceInterface}}"/>
+                                                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovetypetooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearVehicleTypeCommand}" CommandParameter="{Binding VehicleType}">
+                                                                                <MenuItem.Header>
+                                                                                    <TextBlock>
+                                                                <Run Text="{Binding LanguageDictionary[flightdeckremoveallvehicletype], Source={StaticResource LanguageResourceInterface}}"/> <Run Text="{Binding VehicleType.DisplayName}"/>
+                                                                                    </TextBlock>
+                                                                                </MenuItem.Header>
+                                                                            </MenuItem>
+                                                                            <MenuItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremovesquadrontooltip]}" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.ClearSquadronCommand}" CommandParameter="{Binding}">
+                                                                                <MenuItem.Header>
+                                                                                    <TextBlock>
+                                                                <Run Text="{Binding LanguageDictionary[flightdeckremoveallsquadron], Source={StaticResource LanguageResourceInterface}}"/> <Run Text="{Binding DisplayName}"/>
+                                                                                    </TextBlock>
+                                                                                </MenuItem.Header>
+                                                                            </MenuItem>
+                                                                        </ContextMenu>
+                                                                    </StackPanel.ContextMenu>
+                                                                    <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckaddaircrafttooltip]}" Content="+" Width="20" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.AddToSquadronCommand}" CommandParameter="{Binding}" Height="20" Margin="0,0,2.5,0" Padding="0"/>
+                                                                    <Button ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckremoveaircrafttooltip]}" Content="-" Width="20" Command="{Binding RelativeSource={RelativeSource AncestorType={x:Type local:Window}}, Path=DataContext.RemoveFromSquadronCommand}" CommandParameter="{Binding}" Height="20" Margin="0,0,2.5,0" Padding="0"/>
+                                                                    <Image Width="20" Height="14" Margin="0,0,6,0" Source="{Binding NationId, Converter={StaticResource NationToFlagConverter}}" Stretch="Fill" VerticalAlignment="Center"/>
+                                                                    <TextBlock VerticalAlignment="Center">
+                                                                <Run Text="{Binding DisplayName}"/> x <Run Text="{Binding Numbers, StringFormat={}{0:  0}}"/>
+                                                                    </TextBlock>
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <Grid Grid.Row="4" HorizontalAlignment="Right" Margin="0" Visibility="{Binding CustomAirGroup, Converter={StaticResource CollapsedConverter}}">
+                                <ToggleButton ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckaddtypetooltip]}" Content="+"/>
+                                <Popup IsOpen="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type Grid}}, Path=Children[0].IsChecked, Mode=OneWay}" Placement="Right">
+                                    <Border Background="{StaticResource Brush.Window.Background}">
+                                        <Border.Resources>
+                                            <DataTemplate DataType="{x:Type viewModels:ContextMenuItem}">
+                                                <MenuItem MinWidth="45">
+                                                    <MenuItem.Style>
+                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource ContextMenuItem}">
+                                                            <Setter Property="ToolTip" Value="{Binding ToolTip}"/>
+                                                        </Style>
+                                                    </MenuItem.Style>
+                                                </MenuItem>
+                                            </DataTemplate>
+                                        </Border.Resources>
+                                        <ScrollViewer VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Visible" MaxWidth="800">
+                                            <ItemsControl ItemsSource="{Binding AddableVehicles}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <local:UniformGridWithOrientation Rows="20"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Popup>
+                            </Grid>
+                        </Grid>
+                    </TabItem>
+                    <TabItem ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckammotabtooltip]}" Header="{Binding LanguageDictionary[flightdeckammunition], Source={StaticResource LanguageResourceInterface}}">
+                      <Grid>
+                        <Grid.RowDefinitions>
+                          <RowDefinition Height="5"/>
+                          <RowDefinition Height="Auto"/>
+                          <RowDefinition Height="5"/>
+                          <RowDefinition Height="Auto"/>
+                          <RowDefinition Height="5"/>
+                          <RowDefinition Height="*"/>
+                          <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                          <DockPanel Grid.Row="1" Margin="0,0,0,15" HorizontalAlignment="Left">
+                            <CheckBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckcustomammotooltip]}" IsChecked="{Binding UseCustomAmmunition}" Margin="5,0,0,0"/>
+                            <TextBlock Style="{StaticResource TextBlockLabel}" Text="{Binding LanguageDictionary[flightdeckusecustomammunition], Source={StaticResource LanguageResourceInterface}}"/>
+                          </DockPanel>
+                          <DockPanel Grid.Row="3" Margin="0,0,0,15" HorizontalAlignment="Left" Visibility="{Binding UseCustomAmmunition, Converter={StaticResource CollapsedConverter}}">
+                            <TextBlock Style="{StaticResource TextBlockLabel}" Text="{Binding LanguageDictionary[flightdeckammunitionpoints], Source={StaticResource LanguageResourceInterface}}"/>
+                            <TextBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckcurrentammotooltip]}" Text="{Binding AmmoCapacityCurrent, Mode=TwoWay}" MinWidth="80" Foreground="{StaticResource Brush.TextBox.Foreground}"/>
+                            <TextBlock Text="/" Style="{StaticResource TextBlockLabel}"/>
+                            <TextBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckmaxammotooltip]}" Text="{Binding AmmoCapacityMax, Mode=TwoWay}" MinWidth="80" Foreground="{StaticResource Brush.TextBox.Foreground}"/>
+                          </DockPanel>
+                          <ScrollViewer Grid.Row="5" BorderBrush="{StaticResource Brush.TextBox.Foreground}" BorderThickness="2" Visibility="{Binding UseCustomAmmunition, Converter={StaticResource CollapsedConverter}}">
+                          <ItemsControl ItemsSource="{Binding AmmunitionCategories}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <StackPanel Orientation="Vertical"/>
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <DockPanel Margin="0,0,0,15" HorizontalAlignment="Left">
+                                <CheckBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckammoenabledtooltip]}" IsChecked="{Binding Enabled, Mode=TwoWay}" Margin="5,0,0,0"/>
+                                <TextBlock Text="{Binding DisplayedName}" VerticalAlignment="Center" Style="{StaticResource TextBlockLabel}"/>
+                                <TextBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckcurrentammotooltip]}" IsEnabled="{Binding Enabled}" Text="{Binding CapacityCurrent, Mode=TwoWay}" MinWidth="50" Background="{StaticResource Brush.TextBox.Background}"/>
+                                <TextBlock Text="/" VerticalAlignment="Center" Style="{StaticResource TextBlockLabel}"/>
+                                <TextBox ToolTip="{Binding Source={StaticResource LanguageResourceInterface}, Path=LanguageDictionary[missioneditordeckmaxammotooltip]}" IsEnabled="{Binding Enabled}" Text="{Binding CapacityMax, Mode=TwoWay}" MinWidth="50" Background="{StaticResource Brush.TextBox.Background}"/>
+                              </DockPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </local:Window>
+    </DataTemplate>
+</ResourceDictionary>
