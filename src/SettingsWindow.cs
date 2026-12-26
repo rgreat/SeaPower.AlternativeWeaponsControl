@@ -148,6 +148,8 @@ namespace AlternativeWeaponsControl
             Add(TA, "grp.ships", "Ships/LoadAnimationFix", "Load / unload animation fix", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.fighters", "Aircraft/GunsWhenMissilesOff", "Fighters: guns when missiles are off", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(TA, "grp.fighters", "Aircraft/KeepClickedAirTarget", "Fighters: keep a clicked air target", "", Kind.Bool, 0, 0, 0, "game: off");
+            Add(TA, "grp.fighters", "Aircraft/TurnBleedRateMax", "Max-rate turns: fastest speed loss", "%/s", Kind.Number, 1f, 1f, 100f, "2");
+            Add(TA, "grp.flightDeck", "Aircraft/ShortAmmoLaunches", "Flight Deck: launch without full ammunition", "", Kind.Bool, 0, 0, 0, "game: off");
             Add(T5, "grp.diagnostics", "General/Debug", "Debug trace", "", Kind.Bool, 0, 0, 0);
             Add(T5, "grp.diagnostics", "Debug/StandingOrdersInMainMenu", "Standing Orders in the main menu", "", Kind.Bool, 0, 0, 0);
             AddAction(T5, "grp.diagnostics", "Debug/ScreenshotTabs", "Screenshot all tabs now", StartShots);
@@ -545,7 +547,7 @@ namespace AlternativeWeaponsControl
         // ------------------------------------------------------------------ presets of the fire-control accuracy settings (Guns tab, Accuracy)
         // A preset only fills the settings below with values (nothing is stored but those settings); the bar shows which preset the current values equal.
         // base = the game as it is; advanced = weak directors lifted, local control a little worse (right for the game and for rule sets with weak
-        // directors); ww2 = the mod's default now, for the WW2 pack (directors of gain 0.1-0.6): stronger lift, radars better than optics, local control below the directors.
+        // directors); ww2 = for the WW2 pack (directors of gain 0.1-0.6): stronger lift, radars better than optics, local control below the directors; the mod's default is advanced.
         static readonly string[] PresetKeys = { "Guns/WeakDirectorsLift", "Guns/LocalControlGain", "Guns/OpticalDirectorMinSolution", "Guns/RadarDirectorMinSolution", "Guns/SolutionBuildSpeed" };
         static readonly string[] PresetNames = { "base", "advanced", "ww2" };
         static readonly float[][] PresetValues =

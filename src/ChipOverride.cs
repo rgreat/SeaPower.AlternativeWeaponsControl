@@ -133,7 +133,7 @@ namespace AlternativeWeaponsControl
         {
             if (__result || __0 == null || !Enabled) return;
             UnitW w;
-            if (UnitsW.TryGetValue(__0, out w) && w.OvOn[2].Count > 0) __result = true;
+            if (UnitsW.TryGetValue(__0, out w) && (w.OvOn[2].Count > 0 || RulesAvailable && SdAlwaysAny(__0, w))) __result = true;   // a chip on at Hold, or a Standing Orders cell "Always + self-defence": the unit keeps looking (the threats stay answerable)
         }
 
         /// <summary>The weapon selector of the unit's automatic fire: the launchers turned off at the current status are taken out; where the player turned some launcher on against
@@ -149,7 +149,7 @@ namespace AlternativeWeaponsControl
             foreach (var kv in on) if ((kv.Value & d) != 0) { onD = true; break; }
             bool sdD = false;
             foreach (var kv in sd) if ((kv.Value & d) != 0) { sdD = true; break; }
-            bool rsdD = s == 1 && (RuleSdDomMask(unit, w, s) & d) != 0;   // the rules' own Tight self-defence (2.3.0)
+            bool rsdD = (!_legacy || s == 1) && (RuleSdDomMask(unit, w, s) & d) != 0;   // the rules' own self-defence (2.3.0; in the beta any status: the Standing Orders' self-defence cells)
             bool isThreat = (sdD || rsdD) && IsThreatFor(unit, target);   // computed once for the whole offer
             for (int i = list.Count - 1; i >= 0; i--)
             {
@@ -799,8 +799,8 @@ namespace AlternativeWeaponsControl
         }
 
         /// <summary>Beta: AI.AutoEngageSelfDefenceExempt(target) lets the AI engage a target among the unit's threats (a hostile ship in its weapon range, an incoming missile...)
-        /// whatever the rules say (task creation, the guns' automatic attack, staying engaged). For the player's units only the player's ordered targets stay exempt: the unit
-        /// follows its rules and the player's chips.</summary>
+        /// whatever the rules say (task creation, the guns' automatic attack, staying engaged). For the player's units the ordered targets stay exempt, and the threats of the
+        /// pairs held in self-defence: the player's sd chips, and the Standing Orders' self-defence cells (2.4.x) - a threat answers them, the ordinary contacts follow the rules.</summary>
         static bool SelfDefencePrefix(object __instance, object __0, ref bool __result)
         {
             if (!Enabled || __0 == null) return true;
@@ -808,10 +808,28 @@ namespace AlternativeWeaponsControl
             {
                 var unit = R.F(__instance, "_baseObject");
                 if (unit == null || !R.B(R.P(unit, "IsPlayerObject"))) return true;
-                __result = OrderedTarget(unit, __0);
+                __result = OrderedTarget(unit, __0) || SdThreatAdmits(unit, __0);
                 return false;
             }
             catch (Exception e) { TraceLimited("selfdef", 60f, "self-defence exemption: " + e.Message); return true; }
+        }
+
+        /// <summary>Does the unit hold a launcher in self-defence (the player's chip, or the rules' own cell) against the target's domain, and the target is a threat of the unit?
+        /// The same pairs the chips show yellow for: they answer the threats and the attackers wherever they are, and stay silent on the ordinary contacts.</summary>
+        static bool SdThreatAdmits(object unit, object target)
+        {
+            UnitW w;
+            if (!UnitsW.TryGetValue(unit, out w)) return false;
+            int d = TargetDomain(target);
+            if (d == 0) return false;
+            int s = CurSt(unit);
+            foreach (var l in CachedLaunchers(unit, w))
+            {
+                if ((l.Domains & d) == 0) continue;
+                int pm = Ov(w, s, l.Index, d);
+                if ((pm == 2 || (pm == 0 && RulesSd(unit, l, d, s))) && IsThreatFor(unit, target)) return true;
+            }
+            return false;
         }
 
         // ------------------------------------------------------------------ release, Weapons Hold (the search gates read the mod's answer)
@@ -863,7 +881,7 @@ namespace AlternativeWeaponsControl
                 UnitW w;
                 if (unit == null || !Enabled || !UnitsW.TryGetValue(unit, out w) || (w.OvOn[2].Count == 0 && w.OvSd[2].Count == 0)) return 2;
                 if (StIdx(WeaponStatusOf(unit)) != 2) return 2;              // not at Hold: the comparison stays the game's (a stale Hold chip must not open it)
-                if (R.F(unit, "_objectToDestroy") != null) return 2;         // an ordered target: the gate passes by itself
+                if (R.V(unit, "_objectToDestroy") != null) return 2;         // an ordered target: the gate passes by itself (261216 made it a property, R.V reads both)
                 return 1;                                                    // Free: the search runs
             }
             catch { return 2; }

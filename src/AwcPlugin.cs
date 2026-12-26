@@ -30,7 +30,7 @@ namespace AlternativeWeaponsControl
     {
         public const string PluginGuid = "com.rgreat.seapower.alternativeweaponscontrol";
         public const string PluginName = "Alternative Weapons Control";
-        public const string PluginVersion = "2.1.1";
+        public const string PluginVersion = "2.2.0";
 
         public static readonly string BuildId = ReadBuildId();
 
@@ -46,8 +46,8 @@ namespace AlternativeWeaponsControl
         public ConfigFile Cfg;
         internal static ConfigEntry<bool> _aamGuns, _keepClicked; internal ConfigEntry<string> _language; internal ConfigEntry<bool> _debugEntry, _gunChannels, _gunOneDirector, _noRbuSurfaceChase, _noAirChase;
         internal ConfigEntry<string> _secOrder;
-        internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth;
-        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _autoRepeat, _dualRole, _ammoFixAcc, _ammoFixPower, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors;
+        internal ConfigEntry<float> _clickVolume, _samMinutes, _samAutoRange, _gunMinError, _accuracyMult, _fcAccuracy, _weakBoost, _gainLocal, _emconOptical, _minSolOptical, _minSolRadar, _solSpeed, _solLoss, _localGrowth, _turnBleedMax;
+        internal ConfigEntry<bool> _noTopUp, _clickRepeat, _autoRepeat, _dualRole, _ammoFixAcc, _ammoFixPower, _samTightNez, _plotHostile, _tabAir, _tabLand, _samButton, _zoneFire, _samAuto, _samKeep, _loadAnim, _gunAimBeyond, _engageOutside, _gunMemory, _gunReroll, _barrelScatter, _pointFire, _bigLocal, _clickAllGuns, _gunLocalFire, _bottomFire, _secTargets, _statusColors, _shortLaunch;
         public static string UserDir { get; private set; }
 
         /// <summary>The settings the window shows (in this order).</summary>
@@ -216,6 +216,9 @@ namespace AlternativeWeaponsControl
                 Cfg = Config;
                 UserDir = Paths.ConfigPath;
             }
+            // From here on the file keeps only the settings changed away from the defaults: an update of the defaults
+            // reaches every player who has not edited the setting themselves (the patch of ConfigFile.Save, CleanConfig.cs).
+            CleanConfig.Install(Cfg, Say, Warn);
         }
 
         void Awake()
@@ -270,6 +273,14 @@ namespace AlternativeWeaponsControl
             _keepClicked = Cfg.Bind("Aircraft", "KeepClickedAirTarget", true,
                 "The game before 0.9.3 beta drops an air target that the player ordered an aircraft to attack with a click as soon as the target is out of reach and the aircraft is not closing in: " +
                 "the order vanishes by itself. With this on the aircraft keeps the clicked target until it is destroyed or the player cancels.");
+            _turnBleedMax = Cfg.Bind("Aircraft", "TurnBleedRateMax", 2f,
+                "Max-rate turns: the fastest speed loss (% of the aircraft's current speed per second) the extra maneuverability may cost. While an aircraft with the switch on loses speed faster, the lifted turn command is " +
+                "scaled back by the share of the excess, so the speed lasts through the turn instead of being dumped in seconds; the turn still pulls as hard as that loss allows. The percent scales with the airframe: " +
+                "the same 2 lets a 300 m/s fighter bleed 6 m/s per second and a 120 m/s aircraft 2.4. Nothing is scaled below the chosen minimum speed of the menu, and 100 or more means no limit.");
+            _shortLaunch = Cfg.Bind("Aircraft", "ShortAmmoLaunches", true,
+                "The Flight Deck window's Ready and Launch work even when the ship lacks the ammunition of the chosen loadout (the game refuses: \"Unable to launch, no ammunition\"). The click opens a warning that names " +
+                "every ammunition type the ship is short of (what the loadout needs for the launch, what the ship holds, the per-aircraft count); the acknowledge button sends the aircraft anyway, armed as the loadout says, " +
+                "and the ship's ammunition counters go short with it. Off = as in the game: no ammunition, no launch.");
             _keepUnseen = Cfg.Bind("Fire", "KeepOrdersUnseenTarget", true,
                 "With the game's option Require vision to engage: your orders at an air target are not cancelled while the target is not seen (by the ship or by the launcher's " +
                 "search sensors) - they wait, the launcher stays ready, and fire when the target is seen. The game's automatic engagements keep the game's rule.");
@@ -302,7 +313,8 @@ namespace AlternativeWeaponsControl
             Rgreat.Hub.StatusPanel.JoinSetting(_statusColors.Value, v => { _statusColors.Value = v; });   // one setting with Alternative Damage Model
             _gunAimBeyond = Cfg.Bind("Guns", "AimBeyondMaxRange", true,
                 "The player's guns, CIWS and machine guns turn and elevate towards a target beyond their maximum range (up to 1.5 x the range, at least 5 nm) " +
-                "or outside their firing sector (as far as the sector allows) without firing. Off = as in the game: the turret stays still until the target is in range and in the sector.");
+                "or outside their firing sector (as far as the sector allows) without firing. A free gun of your unit also trains at the target another of its guns " +
+                "is engaging (aircraft included) - the vanilla game moves only the gun that owns the order. Off = as in the game: the turret stays still until the target is in range and in the sector.");
             _engageOutside = Cfg.Bind("Guns", "EngageOutsideSector", true,
                 "Many big weapons (battleship and cruiser guns, some CIWS) have EngageOnlyInsideArc=True in the game: they are never given a target outside their firing sector. " +
                 "On = this restriction is ignored; the weapon takes such a target and turns to the nearest edge of its sector (and does not fire until the target is inside). Applied to units loaded after the change (a mission start). Works together with the option above.");
@@ -337,13 +349,13 @@ namespace AlternativeWeaponsControl
                 "How accurate the shells themselves are: the scatter of the shells around the aim point is divided by this number, so 2 = half the scatter (twice as accurate), 0.5 = twice the scatter, 1 = as in the game. Values of the author's pack and your own values in the Ammunition table below replace the result as they are. Takes effect from the next mission start.");
             _fcAccuracy = Cfg.Bind("Guns", "FireControlAccuracy", 1f,
                 "How accurately guns aim at surface targets, all guns: the aiming error of every salvo is divided by this number (2 = half the error, 1 = as in the game). It comes on top of everything the game already counts (the director, light, crew, how well the aim is locked). The scatter of the shells themselves is a different thing: see the shell accuracy above. Takes effect at once.");
-            _weakBoost = Cfg.Bind("Guns", "WeakDirectorsLift", 10f,
+            _weakBoost = Cfg.Bind("Guns", "WeakDirectorsLift", 50f,
                 "How much of the gap between a very weak director and the weakest director of the game is closed, in percent. The weakest director of the game has an accuracy of 0.75 (the game calls it gain); some rule sets (e.g. WW2 packs) have directors of 0.1-0.6, and even a good one of them aims far worse than the game's own. A director below 0.75 gets its accuracy raised by this share of the difference to 0.75 (50 = halfway: 0.35 becomes 0.55); its minimum solution grows by the same factor. A better director has smaller aiming errors, builds the firing solution (the Solution % of the gun) faster and makes the guns wait for splashes less. Directors of 0.75 and more are not touched. 0 = as the directors are, 100 = all weak directors as good as the game's weakest. Takes effect at once.");
-            _gainLocal = Cfg.Bind("Guns", "LocalControlGain", 0.5f,
+            _gainLocal = Cfg.Bind("Guns", "LocalControlGain", 0.75f,
                 "Accuracy of guns without a working director (the gun crew aims by themselves; the game calls it gain): the higher, the smaller the aiming errors. The game's own value is 0.6, better than most directors of rule sets with weak directors; this is a multiplier of it. 1 = the game's value. Takes effect at once.");
             _emconOptical = Cfg.Bind("Guns", "StrictEmconOpticalShare", 50f,
                 "Strict EMCON, gun directors that have a radar (a gun-only station: it serves guns and nothing else). Under Strict EMCON such a station is not switched off: it keeps working as a purely optical director and does not radiate (the enemy's ESM does not hear it). Its accuracy (the game calls it gain) becomes a point between the accuracy of the guns' own crew without a director (the local control, see LocalControlGain) and its own radar accuracy: this percent of the way from the first to the second. 50 = halfway; 0 = as good as no director; 100 = as accurate as the radar. An optical director does not follow shells in flight (it sees only the splashes), and it works by the rules of optics: at night it is as poor as any optical director, and in the dark the splashes are not seen either. It takes a target only within the range a purely optical sensor would see it at (target size, light, weather, horizon); beyond it the gun uses another director, or local control. A director that also guides missiles (illumination, radio command) is a radar to the end and is switched off as before. Takes effect at once.");
-            _solSpeed = Cfg.Bind("Guns", "SolutionBuildSpeed", 0.5f,
+            _solSpeed = Cfg.Bind("Guns", "SolutionBuildSpeed", 1f,
                 "How fast guns build their firing solution (the Solution % of the gun: how well the gun has locked on the target's course and speed; a higher solution means smaller aiming errors from the target's movement and fewer waits for splashes). This is a multiplier of the speed only - the accuracy of the director does not change. It applies to directors and to guns without a director. 1 = as the game; 0.3 = three times slower. A turn or a speed change of the target still costs the same part of the solution, so with a low speed a maneuvering target keeps the solution low. Takes effect at once.");
             _solLoss = Cfg.Bind("Guns", "ManeuverSolutionLoss", 10f,
                 "How much of the firing solution a gun loses at each check (every 2 s) when the target's course changed by more than 4 degrees and/or its speed by more than 4 knots: this percent of the CURRENT solution, once for the course and once for the speed. " +
@@ -365,8 +377,8 @@ namespace AlternativeWeaponsControl
                 "Verbose logging and BepInEx/AlternativeWeaponsControl.trace.txt.");
             _language = Cfg.Bind("General", "Language", "",
                 "Language of the mod's texts: a code of a game language (en, ru ...); empty = the game's own language. The texts are in the files lang/<code>.ini in the mod folder - edit them to translate.");
-            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFixAcc); Entries.Add(_ammoFixPower); Entries.Add(_debugEntry); Entries.Add(_language);
-            Entries.Add(_clickRepeat); Entries.Add(_noTopUp); Entries.Add(_dualRole); Entries.Add(_autoRepeat);
+            Entries.Add(_soMenu); Entries.Add(_tightAirOwn); Entries.Add(_gunMemory); Entries.Add(_gunReroll); Entries.Add(_barrelScatter); Entries.Add(_pointFire); Entries.Add(_bigLocal); Entries.Add(_clickAllGuns); Entries.Add(_gunLocalFire); Entries.Add(_bottomFire); Entries.Add(_statusColors); Entries.Add(_secTargets); Entries.Add(_clickVolume); Entries.Add(_samButton); Entries.Add(_zoneFire); Entries.Add(_plotHostile); Entries.Add(_samTightNez); Entries.Add(_freeAirKnots); Entries.Add(_freeAirNm); Entries.Add(_freeAirOwn); Entries.Add(_freeAirEnemy); Entries.Add(_tabLand); Entries.Add(_tabAir); Entries.Add(_samAuto); Entries.Add(_samKeep); Entries.Add(_loadAnim); Entries.Add(_samAutoRange); Entries.Add(_samMinutes); Entries.Add(_gunOneDirector); Entries.Add(_gunChannels); Entries.Add(_noRbuSurfaceChase); Entries.Add(_noAirChase); Entries.Add(_keepUnseen); Entries.Add(_aamGuns); Entries.Add(_keepClicked); Entries.Add(_turnBleedMax); Entries.Add(_gunAimBeyond); Entries.Add(_engageOutside); Entries.Add(_gunMinError); Entries.Add(_accuracyMult); Entries.Add(_fcAccuracy); Entries.Add(_weakBoost); Entries.Add(_gainLocal); Entries.Add(_emconOptical); Entries.Add(_minSolOptical); Entries.Add(_minSolRadar); Entries.Add(_solSpeed); Entries.Add(_solLoss); Entries.Add(_localGrowth); Entries.Add(_ammoFixAcc); Entries.Add(_ammoFixPower); Entries.Add(_debugEntry); Entries.Add(_language);
+            Entries.Add(_clickRepeat); Entries.Add(_noTopUp); Entries.Add(_dualRole); Entries.Add(_autoRepeat); Entries.Add(_shortLaunch);
             Loc.Trace = Trace; Loc.Forced = () => _language == null ? "" : _language.Value;
             Rgreat.Hub.SettingsHub.JoinLanguage(_language.Value, v => { _language.Value = v; Loc.Refresh(); });   // one language for all the rgreat mods
             foreach (var en in Entries) Loc.Register("help." + en.Definition.Section + "/" + en.Definition.Key, en.Description == null ? "" : en.Description.Description);
@@ -374,14 +386,16 @@ namespace AlternativeWeaponsControl
             _debug = _debugEntry.Value;
             _traceFile = Path.Combine(Paths.BepInExRootPath, "AlternativeWeaponsControl.trace.txt");
             if (_debug) { try { File.WriteAllText(_traceFile, TraceHeader + Environment.NewLine); } catch { } }
-            Trace(PluginName + " " + PluginVersion + " build " + BuildId);
+            Trace(PluginName + " " + PluginVersion + " build " + BuildId + "; game " + UnityEngine.Application.version);   // the game version in every trace: bugs of different game/mod versions differ
             SettingsWindow.Trace = Trace;
             SettingsWindow.Warn = Warn;
+            CleanConfig.PurgeLegacyDefaults();   // once, before the game's patches: the old-default values in the files of the older builds fall back to the current defaults
+
             Cfg.SettingChanged += (s, e) => { _debug = _debugEntry.Value; _fcEpoch++; ApplyLocalGain(); Rgreat.Hub.StatusPanel.SetSetting(_statusColors.Value); };
 
             RefreshEnabled();
             TryPatch();
-            Logger.LogInfo(PluginName + " " + PluginVersion + " (build " + BuildId + ") loaded" +
+            Logger.LogInfo(PluginName + " " + PluginVersion + " (build " + BuildId + ") loaded; game " + UnityEngine.Application.version +
                            (ModState.Controlled ? "; follows its tick in the game's Mods menu." : "."));
         }
 
@@ -410,6 +424,8 @@ namespace AlternativeWeaponsControl
             try { PointFireStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("point fire step: " + e.Message); }
             try { GunTargetsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("gun targets: " + e.Message); }
             try { GunTipStep(UnityEngine.Time.unscaledTime); } catch { }
+            try { FdTipsHookStep(); } catch (Exception e) { Trace("flight deck hints hook: " + e.Message); }
+            try { FdTipStep(UnityEngine.Time.unscaledTime); } catch { }
             try { Rgreat.Hub.StatusPanel.Tick(UnityEngine.Time.unscaledTime, Enabled); } catch (Exception e) { Trace("status panel: " + e.Message); }   // also when off: gives the colours back
             if (!Enabled) return;
             try { StatusViewsStep(UnityEngine.Time.unscaledTime); } catch (Exception e) { Trace("status views: " + e); }
@@ -460,6 +476,7 @@ namespace AlternativeWeaponsControl
             try { HookZones(harmony, asm); } catch (Exception e) { Warn("Fire zones failed: " + e.Message); }
             try { HookOrderRepeat(harmony, asm); } catch (Exception e) { Warn("Click on a target: missiles until destroyed failed: " + e.Message); }
             try { HookWarmUp(harmony, asm); } catch (Exception e) { Warn("SAM ready button failed: " + e.Message); }
+            try { HookShortLaunch(harmony, asm); } catch (Exception e) { Warn("Flight Deck short launches failed: " + e.Message); }
             try { HookAmmoFix(harmony, asm); } catch (Exception e) { Warn("Ammunition fix failed: " + e.Message); }
             try { HookGunTargets(harmony, asm); } catch (Exception e) { Warn("Gun targets failed: " + e.Message); }
             try { HookPointFire(harmony, asm); } catch (Exception e) { Warn("Point fire failed: " + e.Message); }
@@ -707,6 +724,7 @@ namespace AlternativeWeaponsControl
                 var vs = ViewStates.GetOrCreateValue(o);
                 if (_debug && !vs.ClickProbe) { vs.ClickProbe = true; try { AddClickProbe(usv, vs); } catch (Exception e) { Trace("click probe: " + e.Message); } }
                 try { HeaderStep(usv, mt, vs, now); } catch (Exception e) { Trace("tab header: " + e.Message); }
+                try { FdTabStep(usv, status, now); } catch (Exception e) { TraceLimited("fd-tab", 30f, "flight deck tab: " + e.Message); }
                 if (!vs.Failed) { try { HostStep(usv, status, mt, vs, now); } catch (Exception e) { Trace("tab host: " + e); } }
             }
         }

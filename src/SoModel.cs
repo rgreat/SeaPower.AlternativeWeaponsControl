@@ -14,8 +14,35 @@ namespace AlternativeWeaponsControl
     /// </summary>
     public partial class AwcPlugin
     {
-        /// <summary>The levels: the game's AutoEngagePolicy numbers (Never = 0 ... Always = 3). -1 = nothing set (follows the level above).</summary>
-        public const int SoOff = 0, SoFree = 1, SoTight = 2, SoHold = 3, SoNone = -1;
+        /// <summary>The levels: the game's AutoEngagePolicy numbers (Never = 0 ... Always = 3). -1 = nothing set (follows the level above).
+        /// The level values of the own maps carry the SELF-DEFENCE modifier as +4 (5 Free+SD, 6 Tight+SD, 7 Always+SD; 4 would be Never+SD and is never written -
+        /// it reads back as plain Never): a cell in self-defence is the same rule with the game's own condition OnlyIfTargetingUs set (the rule then lets only the
+        /// unit's threats through, the game's rule engine answers the rest) - it lives in the rule set like every level, so the game saves it with the doctrine.</summary>
+        public const int SoOff = 0, SoFree = 1, SoTight = 2, SoHold = 3, SoNone = -1, SoSdBit = 4;
+
+        /// <summary>The rule holds the pair in self-defence: the mod's signature - the one condition OnlyIfTargetingUs and nothing else (no closing, no range, no saturation).
+        /// The game's own rules with the same condition read as self-defence too (they mean the same; the table just edits them as its own cells then).</summary>
+        static bool IsModSdCondition(object rule)
+        {
+            if (!R.B(R.F(rule, "OnlyIfTargetingUs"))) return false;
+            if (R.B(R.F(rule, "OnlyIfClosing")) || R.B(R.F(rule, "OnlyInWeaponRange")) || R.Fl(R.F(rule, "MaxRangeNm")) > 0f) return false;
+            return true;
+        }
+
+        /// <summary>A rule the table may edit as its own: without conditions, or with the one self-defence condition (IsModSdCondition).</summary>
+        static bool RulePlainOrSd(object rule)
+        {
+            if (!R.B(R.P(rule, "HasConditions"))) return true;
+            return IsModSdCondition(rule) && !R.B(R.P(rule, "HasSaturation")) && !R.B(R.P(rule, "HasShotRange"));
+        }
+
+        /// <summary>The level value of a rule: the policy + the self-defence bit (a Never rule loses it: it makes no difference there).</summary>
+        static int RuleLevel(object rule)
+        {
+            int pol = Convert.ToInt32(R.F(rule, "Policy"));
+            if (pol != SoOff && IsModSdCondition(rule)) return pol + SoSdBit;
+            return pol;
+        }
 
         public const int ScopeTaskforce = 0, ScopeFormation = 1, ScopeUnit = 2;
 
@@ -26,13 +53,13 @@ namespace AlternativeWeaponsControl
             return n;
         }
 
-        /// <summary>A rule of the mod: some ammunition included, no weapon class, no excluded ammunition, no conditions (the HashSets of the game are not ICollection: counted by walking).</summary>
+        /// <summary>A rule of the mod: some ammunition included, no weapon class, no excluded ammunition, no conditions but the one self-defence one (the HashSets of the game are not ICollection: counted by walking).</summary>
         static bool IsModRule(object rule)
         {
             if (rule == null) return false;
             if (CountOf(R.F(rule, "IncludeAmmo")) < 1 || Convert.ToInt32(R.F(rule, "WeaponMask")) != 0) return false;
             if (CountOf(R.F(rule, "ExcludeAmmo")) > 0) return false;
-            return !R.B(R.P(rule, "HasConditions"));
+            return RulePlainOrSd(rule);
         }
 
         /// <summary>A class rule of the mod: a weapon class (or the two classes of a merged group) and nothing else - no ammunition lists, no conditions, no range limits, no saturation, no shot range; not the catch-all.</summary>
@@ -42,7 +69,7 @@ namespace AlternativeWeaponsControl
             int w = Convert.ToInt32(R.F(rule, "WeaponMask"));
             if (w == 0 || w >= (1 << 12)) return false;
             if (CountOf(R.F(rule, "IncludeAmmo")) > 0 || CountOf(R.F(rule, "ExcludeAmmo")) > 0 || CountOf(R.F(rule, "RangeLimits")) > 0) return false;
-            return !R.B(R.P(rule, "HasConditions")) && !R.B(R.P(rule, "HasSaturation")) && !R.B(R.P(rule, "HasShotRange"));
+            return RulePlainOrSd(rule) && !R.B(R.P(rule, "HasSaturation")) && !R.B(R.P(rule, "HasShotRange"));
         }
 
         static bool IsModAny(object rule) { return IsModRule(rule) || IsModClassRule(rule); }
@@ -118,7 +145,7 @@ namespace AlternativeWeaponsControl
             {
                 bool cr = IsModClassRule(rule);
                 if ((!cr && !IsModRule(rule)) || (Convert.ToInt32(R.F(rule, "DomainMask")) & dm) == 0) continue;
-                int tm = Convert.ToInt32(R.F(rule, "TargetMask")), pol = Convert.ToInt32(R.F(rule, "Policy"));
+                int tm = Convert.ToInt32(R.F(rule, "TargetMask")), pol = RuleLevel(rule);
                 var keys = new List<string>();
                 if (cr) { int w = Convert.ToInt32(R.F(rule, "WeaponMask")); for (int k = 0; k < 12; k++) if ((w & (1 << k)) != 0) keys.Add(SoClsKey(1 << k)); }
                 else foreach (var x in (IEnumerable)R.F(rule, "IncludeAmmo")) { var a = x as string; if (a != null) keys.Add(a); }
@@ -153,9 +180,9 @@ namespace AlternativeWeaponsControl
                 for (int d = 0; d < nd; d++)
                     foreach (var kv in maps[d])
                     {
-                        var byLevel = new int[4];
-                        for (int c = 0; c < 10; c++) if (kv.Value[c] >= 0 && kv.Value[c] <= 3) byLevel[kv.Value[c]] |= 1 << c;
-                        for (int lv = 0; lv < 4; lv++)
+                        var byLevel = new int[8];   // 0..3 the plain levels, 4..7 the self-defence ones (4 unused: Never keeps no modifier)
+                        for (int c = 0; c < 10; c++) if (kv.Value[c] >= 0 && kv.Value[c] <= 7) byLevel[kv.Value[c]] |= 1 << c;
+                        for (int lv = 0; lv < 8; lv++)
                         {
                             if (byLevel[lv] == 0) continue;
                             string key = kv.Key + "|" + lv + "|" + byLevel[lv]; int m; dmOf.TryGetValue(key, out m); dmOf[key] = m | (1 << d);
@@ -185,10 +212,12 @@ namespace AlternativeWeaponsControl
                     foreach (var w in chunks)
                     {
                         var rule = Activator.CreateInstance(_tAeRule);
+                        int lv = int.Parse(f[1]);
                         R.SetF(rule, "DomainMask", int.Parse(f[3]));
                         R.SetF(rule, "WeaponMask", w);
                         R.SetF(rule, "TargetMask", int.Parse(f[2]));
-                        R.SetF(rule, "Policy", Enum.ToObject(_tAePolicy, int.Parse(f[1])));
+                        R.SetF(rule, "Policy", Enum.ToObject(_tAePolicy, lv & 3));
+                        if (lv >= SoSdBit && (lv & 3) != 0) R.SetF(rule, "OnlyIfTargetingUs", true);   // the self-defence modifier: the game's own condition answers the threats only
                         if (f[0] == "0") { var inc = R.F(rule, "IncludeAmmo"); foreach (var a in g.Value) R.Call(inc, "Add", a); }
                         own.Insert(at++, rule);
                     }
@@ -198,7 +227,9 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { Trace("so edit: " + e.Message); }
         }
 
-        /// <summary>The level the rule list gives the ammunition (of the weapon classes in 'cls') against the category: the first matching rule without conditions; the catch-all rule (listed = false) or Never when none.</summary>
+        /// <summary>The level the rule list gives the ammunition (of the weapon classes in 'cls') against the category, with the self-defence bit (SoSdBit):
+        /// the first matching rule without conditions but the one self-defence one; the catch-all rule (listed = false) or Never when none.
+        /// A rule with other conditions is skipped (its condition decides at the firing itself, the table cannot read it statically).</summary>
         public static int SoResolved(object unit, object set, string ammo, int cls, int cat, out bool listed)
         {
             listed = false;
@@ -217,10 +248,10 @@ namespace AlternativeWeaponsControl
                         if (!(bool)_miCanEngage.Invoke(null, new[] { clsv, catv })) continue;
                         foreach (var rule in rules)
                         {
-                            if (rule == null || R.B(R.P(rule, "HasConditions")) || !(bool)_miMatches.Invoke(rule, new object[] { dom, clsv, catv, ammo, null })) continue;
-                            if (IsCatchAll(rule)) return Convert.ToInt32(R.F(rule, "Policy"));   // the option for the unlisted weapons: not "listed"
+                            if (rule == null || !RulePlainOrSd(rule) || !(bool)_miMatches.Invoke(rule, new object[] { dom, clsv, catv, ammo, null })) continue;
+                            if (IsCatchAll(rule)) return Convert.ToInt32(R.F(rule, "Policy"));   // the option for the unlisted weapons: not "listed", no modifier of its own
                             listed = true;
-                            return Convert.ToInt32(R.F(rule, "Policy"));
+                            return RuleLevel(rule);
                         }
                         break;
                     }

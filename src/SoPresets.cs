@@ -12,12 +12,14 @@ namespace AlternativeWeaponsControl
     /// (SoDefaultPreset), or the player's save of it in AlternativeWeaponsControl.preset-default.txt; it cannot be renamed or deleted. The player's own presets are the files
     /// AlternativeWeaponsControl.preset.&lt;Name&gt;.txt next to the mod's settings (UserDir): added ("Save as a new preset"), saved over, renamed and deleted from the menu.
     /// File: a section [Domain] per shooter domain, a line per rule key: "class:Name" (the rule of a weapon class) or "ammo:id" (an exception of one ammunition) = ten levels, one per target
-    /// category (-1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always). A domain without a section: the default preset generates one rule per group, a player's preset leaves it as it is.
+    /// category (-1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always; since version 2: 5/6/7 = Free/Tight/Always in self-defence - the rule with the game's own condition
+    /// OnlyIfTargetingUs, the shield of the table; 4 is not written, a Never keeps no modifier). A domain without a section: the default preset generates one rule per group, a player's preset leaves it as it is.
     /// </summary>
     public partial class AwcPlugin
     {
-        /// <summary>The version of the file format: written as "Version = N"; a file with no such line is version 1 (the first format). A newer version than this one is not read (the built-in preset is used) instead of being misread.</summary>
-        const int SoPresetVersion = 1;
+        /// <summary>The version of the file format: written as "Version = N"; a file with no such line is version 1 (the first format). A newer version than this one is not read (the built-in preset is used) instead of being misread.
+        /// Version 2 (2.4.x): the self-defence modifier of a level as +4 (5 Free+SD, 6 Tight+SD, 7 Always+SD); a version-1 mod refuses the whole file (a level would read wrong, never a half-read one).</summary>
+        const int SoPresetVersion = 2;
         const string SoPresetPrefix = "AlternativeWeaponsControl.preset.", SoPresetDefaultFile = "AlternativeWeaponsControl.preset-default.txt";
 
         /// <summary>The built-in values of the default preset (his Defensive of 2026-12-08); the domains it has no section for get one rule per group (SoPreset).</summary>
@@ -154,7 +156,7 @@ class:Bombs = 1,1,1,1,0,1,-1,-1,-1,-1
                     var parts = val.Split(',');
                     if (parts.Length != 10) continue;
                     var lv = new int[10]; bool ok = true;
-                    for (int i = 0; i < 10; i++) { int v; if (!int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) || v < -1 || v > 3) { ok = false; break; } lv[i] = v; }
+                    for (int i = 0; i < 10; i++) { int v; if (!int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) || v < -1 || v > 7) { ok = false; break; } if (v == 4) v = 0; lv[i] = v; }   // 4 would be Never+self-defence: never written, read as plain Never
                     if (!ok) continue;
                     if (key.StartsWith("class:", StringComparison.OrdinalIgnoreCase))
                     {
@@ -183,7 +185,8 @@ class:Bombs = 1,1,1,1,0,1,-1,-1,-1,-1
                 sb.AppendLine("; Version = the version of this file format. Uncovered = the option for the weapons that no rule covers: 0 Hold Fire, 1 Auto-fire on Free, 2 Auto-fire on Tight, 3 Auto-fire on Hold.");
                 sb.AppendLine("; The mod's own fire rules (0 off, 1 on): TightAir = On Tight: engage hostile aircraft; FreeAir = On Free: engage unidentified aircraft;");
                 sb.AppendLine(";   FreeAirKnots / FreeAirNm = it engages unidentified aircraft faster than (kn) / closer than (nm).");
-                sb.AppendLine("; Ten levels per line, one per target category (" + string.Join(", ", cats.ToArray()) + "): -1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always.");
+                sb.AppendLine("; Ten levels per line, one per target category (" + string.Join(", ", cats.ToArray()) + "): -1 nothing set, 0 Never, 1 Weapons Free, 2 Weapons Tight, 3 Always,");
+                sb.AppendLine(";   5/6/7 = Free/Tight/Always in self-defence (the shield of the table: the rule answers the unit's threats only; version 2 of the format). 4 is never written.");
                 sb.AppendLine().AppendLine("Version = " + SoPresetVersion.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("Uncovered = " + SoUncovered(set, AllDomains()).ToString(CultureInfo.InvariantCulture));
                 if (mod != null)

@@ -21,6 +21,7 @@ namespace AlternativeWeaponsControl
             PatchOne(harmony, gun == null ? null : gun.GetMethod("AlignTurret", inst | BindingFlags.DeclaredOnly), "WeaponSystemGun.AlignTurret", "AlignPrefix", "AlignPostfix");
             PatchOne(harmony, gun == null ? null : gun.GetMethod("DeviateByCEP", inst | BindingFlags.DeclaredOnly), "WeaponSystemGun.DeviateByCEP", "ScatterPrefix", "SalvoLogPostfix");   // trace of every salvo; BarrelScatter
             PatchOne(harmony, gun == null ? null : gun.GetMethod("OnUpdate", inst | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null), "WeaponSystemGun.OnUpdate", "LsPrefix", "LsPostfix");   // BigGunsLocalSolution
+            PatchOne(harmony, gun == null ? null : gun.GetMethod("OnUpdate", inst | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null), "WeaponSystemGun.OnUpdate [aim join]", null, "JoinPostfix");   // AimBeyondMaxRange: free guns join the aim
             var gbar = asm.GetType("SeaPower.GunBarrel");
             PatchOne(harmony, gbar == null ? null : gbar.GetMethod("LaunchProjectile", inst | BindingFlags.DeclaredOnly), "GunBarrel.LaunchProjectile", "BarrelPrefix");
             var wci = asm.GetType("SeaPower.WeaponSystemCIWS");   // the aiming logic is here (SeaPower.CIWS is the effects attachment: tracers, sound)
@@ -376,7 +377,8 @@ namespace AlternativeWeaponsControl
         // WeaponSystemGun.AlignTurret returns at once when the target is farther than the ammunition's range: the turret does not
         // move (a target outside the firing sector needs no patch: RotateMountTowardsTarget turns the mount to the nearest edge of the sector). For the player's guns a target up to 1.5 x range + 2 nm away is aimed at as a point of the same bearing at the
         // range (the game's own aiming code does the turning and elevating); the result stays "not aligned": no fire.
-        // CIWS / machine guns: CiwsAimPrefix.
+        // CIWS / machine guns: CiwsAimPrefix. The join (JoinPostfix): a free gun of the same unit trains at the target of the
+        // gun that is engaging (air targets too - a 37 mm used to stand still until its own order while the 100 mm fought the aircraft).
         [ThreadStatic] static bool _aimBeyond;
         const float AimNmPerUnit = 0.036285132f;
 
@@ -389,6 +391,7 @@ namespace AlternativeWeaponsControl
                 var a = Active; if (a == null || !Enabled || a._gunAimBeyond == null || !a._gunAimBeyond.Value) return;
                 var bo = R.F(__instance, "_baseObject");
                 if (bo == null || !R.B(R.P(bo, "IsPlayerObject"))) return;
+                JoinRecord(bo, __instance);
                 var ap = R.F(R.F(__instance, "_ammoForEngage"), "_ap"); if (ap == null) return;
                 float max = ((Vector2)R.F(ap, "_launchRangesInUnity")).y;
                 var barrels = R.F(__instance, "_barrels") as System.Collections.IList; if (barrels == null || barrels.Count == 0) return;
@@ -436,6 +439,55 @@ namespace AlternativeWeaponsControl
 
         /// <summary>How far a target is still aimed at: 1.5 x the range, and always up to 5 nm.</summary>
         static float AimLimit(float max) { return Mathf.Max(max * 1.5f, 5f / AimNmPerUnit); }
+
+        // ------------------------------------------------------------------ the aim join: free guns of the same unit train at the engaged gun's target
+        // The join source: the target of a gun executing its engage task now (recorded on every AlignTurret of that gun, so it is
+        // refreshed every frame while the engagement lasts; the join stops 1 s after the last refresh - the engagement is over).
+        static object _joinUnit, _joinTgt;
+        static bool _joinAir;
+        static double _joinUntil;
+
+        static void JoinRecord(object bo, object gun)
+        {
+            if (!R.B(R.F(gun, "_executingEngageTask"))) return;
+            var t = R.F(gun, "_targetObject");
+            if (t == null) return;
+            _joinUnit = bo; _joinTgt = t;
+            _joinAir = R.B(R.Call(t, "isAirTarget"));
+            _joinUntil = MissionTime() + 1.0;
+        }
+
+        /// <summary>WeaponSystemGun.OnUpdate postfix, [Guns] AimBeyondMaxRange: a plain gun of the player's unit with no engage task of its own trains at
+        /// the target another gun of the unit is engaging - as far as its own beyond-range limit allows (the projected point is inside the range, so
+        /// the game's own AlignTurret turns and elevates and returns "not aligned": no fire). The vanilla game trains only the gun that owns the task
+        /// (the beyond-range branch of AlignTurret: TrainOnTarget, horizontal only); a free gun never moves, which left the 37 mm guns standing still
+        /// while the 100 mm was already fighting an aircraft. CIWS / machine guns keep the game's own logic (CiwsAimPrefix).</summary>
+        static void JoinPostfix(object __instance)
+        {
+            try
+            {
+                var a = Active; if (a == null || !Enabled || a._gunAimBeyond == null || !a._gunAimBeyond.Value) return;
+                if (_joinTgt == null || MissionTime() > _joinUntil) return;
+                var bo = R.F(__instance, "_baseObject");
+                if (bo == null || !ReferenceEquals(bo, _joinUnit)) return;
+                if (R.B(R.F(__instance, "_executingEngageTask")) || R.F(__instance, "_takenEngageTask") != null) return;   // a busy gun: its own alignment
+                if (R.B(R.Rv(R.P(__instance, "Inoperable"))) || R.B(R.F(__instance, "_isOffline"))) return;
+                if (!IsPlainGun(__instance)) return;
+                var ap = R.F(R.F(__instance, "_ammoForEngage"), "_ap"); if (ap == null) return;   // no loaded ammunition: nothing to aim with
+                var barrels = R.F(__instance, "_barrels") as System.Collections.IList; if (barrels == null || barrels.Count == 0) return;
+                var go = R.F(barrels[0], "_gunObject") as GameObject; if (go == null) return;
+                var tr = R.P(_joinTgt, "transform") as Transform; if (tr == null) return;
+                Vector3 from = go.transform.position, d = tr.position - from;
+                float dist = d.magnitude;
+                float max = ((Vector2)R.F(ap, "_launchRangesInUnity")).y;
+                if (_joinAir) max = Mathf.Min(max, AirDirectFire(ap, tr.position.y - from.y) * 1.15f);   // the game's own limit for air targets
+                if (max <= 0f || dist <= max || dist > AimLimit(max)) return;
+                if (_debug) TraceLimited("aimjoin" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(__instance), 30f,
+                    "aim beyond join: gun " + SysName(__instance) + " of " + UidName(bo) + " trains at " + UidName(_joinTgt) + (_joinAir ? " (air)" : ""));
+                R.Call(__instance, "AlignTurret", from + d / dist * (max * 0.98f), false, 0, Vector3.zero, 0f, _joinAir);
+            }
+            catch (Exception e) { TraceLimited("aimjoin-err", 10f, "aim beyond join: " + e.Message); }
+        }
 
         static float AirDirectFire(object ap, float dy)
         {

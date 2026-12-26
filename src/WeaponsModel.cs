@@ -586,6 +586,10 @@ namespace AlternativeWeaponsControl
             public int RuleFrame = -1; public readonly int[] RuleDom = { -1, -1, -1 };       // the domains the rules hold a chip on at (per status, RuleAdmitMask): computed once per frame
             public int SdRuleFrame = -1; public readonly int[] RuleSdDom = { -1, -1, -1 };   // the domains the rules hold in SELF-DEFENCE at (per status, RuleSdDomMask - release, Tight): computed once per frame
             public readonly Dictionary<string, int>[] RuleSdAmmo = { new Dictionary<string, int>(), new Dictionary<string, int>(), new Dictionary<string, int>() };   // their ammunition (EnsureRuleSdSets, per frame)
+            // the deciding rules of the pairs (beta, the Standing Orders' self-defence cells): launcher index * 64 + domain -> the policy masks of the plain and
+            // the self-defence rules (bit 1..3 = the policy), computed once per frame and dropped with the DocMemo (the same triggers: the rules, the launcher list)
+            public int SdWalkFrame = -1, SdWalkEpoch = -1;
+            public readonly Dictionary<int, long> SdWalk = new Dictionary<int, long>();
             public double ClickUntil;                                                        // the last chip click that turned a pair on: until then the unit's targets of ClickDom are not "handled" (AI.CheckIfAlreadyHandled says no, the game runs the unit's own engage decision) and the chip order is placed (OrderRepeat.ChipOrderTick)
             public double ChipTry;                                                           // the next attempt of the chip order (one a second, a refused one after 5 s)
             public readonly int[] ClickDom = { 0, 0, 0 };                                    // the domains of that click, per status
@@ -807,11 +811,11 @@ namespace AlternativeWeaponsControl
                 object ls = CachedLaunchers(unit, w);
                 if (changed || player != w.DocPlayer || !ReferenceEquals(rules, w.DocRules) || sig != w.DocSig || ov != w.DocOv || !ReferenceEquals(ls, w.DocLs))
                 {
-                    w.DocMemo.Clear(); w.DocVersion++;
+                    w.DocMemo.Clear(); w.DocVersion++; w.SdWalk.Clear(); w.SdWalkFrame = -1;   // the walk memo follows the DocMemo: the same triggers
                     w.DocPlayer = player; w.DocRules = rules; w.DocSig = sig; w.DocOv = ov; w.DocLs = ls;
                 }
             }
-            catch (Exception e) { w.DocMemo.Clear(); w.DocVersion++; TraceLimited("docmemo", 60f, "rules memo: " + e.Message); }
+            catch (Exception e) { w.DocMemo.Clear(); w.DocVersion++; w.SdWalk.Clear(); w.SdWalkFrame = -1; TraceLimited("docmemo", 60f, "rules memo: " + e.Message); }
         }
 
         static bool DocAllowedCompute(object unit, Launcher l, int d, string status, bool nothingToEngage, out bool ok)
@@ -849,11 +853,12 @@ namespace AlternativeWeaponsControl
             catch (Exception e) { ok = false; TraceLimited("docallowed", 60f, "auto-engage rules: " + e.Message); return true; }
         }
 
-        /// <summary>Do the Standing Orders force automatic use whatever the weapon status is (policy Always: it works even at Weapons Hold)?</summary>
+        /// <summary>Do the Standing Orders force automatic use whatever the weapon status is (policy Always: it works even at Weapons Hold)? A cell "Always + self-defence"
+        /// counts too: its threats keep being answered at Hold (the ordinary contacts do not).</summary>
         static bool DocForced(object unit, Launcher l, int d)
         {
             if (!RulesAvailable || !R.B(R.P(unit, "IsPlayerObject"))) return false;
-            return DocAllowed(unit, l, d, "Hold", false);   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain, e.g. depth charges vs ships, is not forced)
+            return DocAllowed(unit, l, d, "Hold", false) && !SdOnlyAt(unit, W(unit), l, d, 2) || SdPermitAt(unit, W(unit), l, d, 2);   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain, e.g. depth charges vs ships, is not forced)
         }
 
         /// <summary>The domains (AIR, MSL, ...) where the Standing Orders override the weapon status button: for Hold - rules saying Always keep the fire going,
@@ -936,19 +941,106 @@ namespace AlternativeWeaponsControl
                 return true;
             }
             if (!RulesAvailable) return s == 0;   // no rules found: the game's own fallback (only Free engages)
-            return DocAllowed(unit, l, d, StNames[s], s != 2);   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain is not forced)
+            if (!DocAllowed(unit, l, d, StNames[s], s != 2)) return false;   // at Hold only a rule saying Always permits (a launcher with nothing to engage in the domain is not forced)
+            return !R.B(R.P(unit, "IsPlayerObject")) || !SdOnlyAt(unit, W(unit), l, d, s);   // a cell held in self-defence only (the player's units; its rule's own condition answers the threats, the game enforces it at the firing): not "on" - the chip shows the yellow (RulesSd)
+        }
+
+        /// <summary>The policy mask of the pair's deciding rules (beta): the plain rules (no conditions) in the low byte, the self-defence rules (the one condition
+        /// OnlyIfTargetingUs) in the second byte; the bit of the policy the rule says (1 WeaponsFree, 2 WeaponsTight, 3 Always = the bit 2 / 4 / 8). The first rule that
+        /// matches the ammunition x class x category decides; a rule with other conditions is skipped - its condition answers at the firing itself, statically
+        /// the walk reads the next one, exactly what the table's own reading (SoResolved) and the game's rule check do when a condition fails.
+        /// The game itself enforces the self-defence condition at the firing (Permits sees the real target), the walk only tells the chips what to show.</summary>
+        static long SdWalkPair(object unit, UnitW w, Launcher l, int d)
+        {
+            int f = UnityEngine.Time.frameCount;
+            if (w.SdWalkFrame != f || w.SdWalkEpoch != w.DocEpoch)
+            {
+                w.SdWalk.Clear(); w.SdWalkFrame = f; w.SdWalkEpoch = w.DocEpoch;
+            }
+            int key = l.Index * 64 + d;
+            long v;
+            if (w.SdWalk.TryGetValue(key, out v)) return v;
+            v = 0;
+            try
+            {
+                if (RulesAvailable && _miMatches == null) _miMatches = _tAeRule.GetMethod("Matches", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+                var rules = RulesAvailable ? R.P(RuleSet(unit), "ResolvedRules") as System.Collections.IList : null;
+                if (rules != null && _miMatches != null && _tAeRule != null && _tAeCtx != null)
+                {
+                    var dom = _miDomainOf.Invoke(null, new[] { unit });
+                    int di = Array.IndexOf(Domains, d);
+                    for (int i = 0; i < l.Ammo.Count; i++)
+                    {
+                        if ((l.AmmoDom[i] & d) == 0 || l.AmmoCls[i] == 0) continue;
+                        foreach (var c in DomainCats[di])
+                            for (int k = 0; k < 12; k++)
+                            {
+                                if ((l.AmmoCls[i] & (1 << k)) == 0) continue;
+                                var cls = Enum.ToObject(_tAeClass, k); var cat = Enum.ToObject(_tAeCat, c);
+                                if (!(bool)_miCanEngage.Invoke(null, new[] { cls, cat })) continue;
+                                foreach (var rule in rules)
+                                {
+                                    if (rule == null || !RulePlainOrSd(rule) || !(bool)_miMatches.Invoke(rule, new object[] { dom, cls, cat, l.Ammo[i], null })) continue;
+                                    int pol = Convert.ToInt32(R.F(rule, "Policy"));
+                                    if (pol >= 1 && pol <= 3) v |= (IsModSdCondition(rule) ? 1L << (8 + pol) : 1L << pol);
+                                    break;
+                                }
+                            }
+                    }
+                }
+            }
+            catch (Exception e) { TraceLimited("sdwalk", 60f, "sd walk: " + e.Message); }
+            w.SdWalk[key] = v;
+            return v;
+        }
+
+        /// <summary>Does a policy of the mask permit the auto fire at the weapon status (0 Free, 1 Tight, 2 Hold)? Free = the status Free only, Tight = Free and Tight,
+        /// Always = at any status, even on Hold (the game's own ladder, so.hint).</summary>
+        static bool PolPermitsAt(int pol, int s) { return pol == 3 || (pol == 2 && s <= 1) || (pol == 1 && s == 0); }
+
+        /// <summary>The rules hold the pair PLAINLY on at the status (a rule without conditions whose policy runs there).</summary>
+        static bool PlainPermitAt(object unit, UnitW w, Launcher l, int d, int s)
+        {
+            long m = SdWalkPair(unit, w, l, d) & 0xff;
+            for (int pol = 1; pol <= 3; pol++) if ((m & (1 << pol)) != 0 && PolPermitsAt(pol, s)) return true;
+            return false;
+        }
+
+        /// <summary>The rules hold the pair in SELF-DEFENCE at the status (a rule with the condition OnlyIfTargetingUs whose policy runs there).</summary>
+        static bool SdPermitAt(object unit, UnitW w, Launcher l, int d, int s)
+        {
+            long m = (SdWalkPair(unit, w, l, d) >> 8) & 0xff;
+            for (int pol = 1; pol <= 3; pol++) if ((m & (1 << pol)) != 0 && PolPermitsAt(pol, s)) return true;
+            return false;
+        }
+
+        /// <summary>The rules hold the launcher in self-defence only at the status (the self-defence cells decide, no plain rule permits): the chip shows the
+        /// yellow by the rules (the release game's Tight state; in beta the Standing Orders' self-defence cells), and the walk of the cycle counts the pair as sd.</summary>
+        static bool SdOnlyAt(object unit, UnitW w, Launcher l, int d, int s) { return SdPermitAt(unit, w, l, d, s) && !PlainPermitAt(unit, w, l, d, s); }
+
+        /// <summary>Do the rules hold a launcher of the unit in self-defence with a policy that runs even at Weapons Hold (the cell "Always + self-defence"):
+        /// the unit then keeps looking for targets at Hold (the threats stay exempt from the rules, the ordinary contacts do not).</summary>
+        static bool SdAlwaysAny(object unit, UnitW w)
+        {
+            var ls = CachedLaunchers(unit, w);
+            for (int i = 0; i < ls.Count; i++)
+                for (int k = 0; k < Domains.Length; k++)
+                    if ((ls[i].Domains & Domains[k]) != 0 && SdPermitAt(unit, w, ls[i], Domains[k], 2)) return true;
+            return false;
         }
 
         /// <summary>Release, Weapons Tight: the vanilla game self-defends there - it answers the unit's threats and attackers only (the doctrine aircraft item keeps its
         /// own hunting for AIR), so the rules hold the pair in SELF-DEFENCE, not on (2.3.0, the owner: the chips default to Self-Defence where the vanilla game
         /// self-defended). The domain's doctrine gates must allow the weapon (they gate the threat answer too); the AIR domain counts only while the doctrine
         /// item "engage hostile aircraft at Tight" is OFF (while it is on the rules hunt aircraft themselves); a launcher whose ammunition for the domain is all
-        /// anti-ship missile stays OFF (the game blocks the AShM auto-use at Tight - the switch covers Weapons Free only).</summary>
+        /// anti-ship missile stays OFF (the game blocks the AShM auto-use at Tight - the switch covers Weapons Free only).
+        /// Beta: the Standing Orders' self-defence cells (the level with the modifier, the rule's own condition OnlyIfTargetingUs): the same answer at any status
+        /// the cell's policy runs at - the yellow chip by the rules, no click behind it (2.4.x, the owner: the self-defence mode of the Standing Orders table).</summary>
         public static bool RulesSd(object unit, Launcher l, int d, int s)
         {
-            if (!_legacy || s != 1 || (l.Domains & d) == 0 || !LegacyAllowed(unit, l, d, null)) return false;
-            if (d == DAir) { var it = TightAirItem(unit); return it != null && !R.B(R.P(it, "ResolvedValue")); }
-            return !LegacyAsmOnly(unit, l, d);
+            if (_legacy) return s == 1 && (l.Domains & d) != 0 && LegacyAllowed(unit, l, d, null) && (d == DAir ? TightAirItem(unit) != null && !R.B(R.P(TightAirItem(unit), "ResolvedValue")) : !LegacyAsmOnly(unit, l, d));
+            var w = W(unit);
+            return (l.Domains & d) != 0 && R.B(R.P(unit, "IsPlayerObject")) && SdOnlyAt(unit, w, l, d, s);
         }
 
         /// <summary>The domains the rules hold in self-defence at the status (the yellow chips by the rules, no override), computed once per frame like RuleAdmitMask.</summary>
@@ -1115,21 +1207,18 @@ namespace AlternativeWeaponsControl
             var w = W(unit);
             int s = CurSt(unit);
             SyncDoctrine(unit, w);
-            // the three-phase click of the release game: ON -> Self-Defence -> OFF -> ON (the beta game keeps its two-phase ON/OFF:
-            // its Standing Orders machinery has no middle state). A group goes to the next phase of its most-on launcher:
-            // any pair on -> all self-defence, else any self-defence (the player's, or the rules' own Tight one) -> all off, else all on.
-            // A state the rules hold themselves stores no override.
+            // the three-phase click (the release game's own middle state; in the beta game it is the mod's self-defence layer: the OvSd admission
+            // and the threat exemption of the AI work there all the same): ON -> Self-Defence -> OFF -> ON. A group goes to the next phase of its
+            // most-on launcher: any pair on -> all self-defence, else any self-defence (the player's, or the rules' own - the Standing Orders'
+            // self-defence cells in the beta, the Tight rules in the release) -> all off, else all on. A state the rules hold themselves stores no override.
             bool anyOn = false, anySd = false;
             foreach (var p in pairs)
             {
                 if (EffectiveAt(unit, w, p.Key, p.Value, s)) { anyOn = true; break; }
-                if (_legacy)
-                {
-                    int o0 = Ov(w, s, p.Key.Index, p.Value);
-                    if (o0 == 2 || (o0 == 0 && RulesSd(unit, p.Key, p.Value, s))) anySd = true;
-                }
+                int o0 = Ov(w, s, p.Key.Index, p.Value);
+                if (o0 == 2 || (o0 == 0 && RulesSd(unit, p.Key, p.Value, s))) anySd = true;
             }
-            int want = anyOn ? (_legacy ? 2 : -1) : anySd ? -1 : 1;   // 1 on, 2 self-defence, -1 off; the beta game has no middle state: its click stays on/off
+            int want = anyOn ? 2 : anySd ? -1 : 1;   // 1 on, 2 self-defence, -1 off
             int n = 0, wake = 0;
             var stopped = want == 1 ? null : new List<KeyValuePair<Launcher, List<string>>>();
             var calmed = new List<KeyValuePair<Launcher, List<string>>>();   // on -> self-defence: the offensive engagements end, the defensive ones stay
@@ -1322,12 +1411,7 @@ namespace AlternativeWeaponsControl
                 else if (RulesAvailable) sb.Append(rules ? (s == 2 ? RuleRefs(unit, l, d, true) : "") : RuleRefs(unit, l, d, false));
             }
             if (ov) sb.Append('\n').Append(Loc.F("chip2.ov", StWord(s)));
-            if (_legacy) sb.Append('\n').Append(Loc.T("chip2.cycleRel"));   // release: the whole three-phase left-click cycle and the right-click reset in one line - the owner asked for the scheme in the hint (2.3.4)
-            else
-            {
-                sb.Append('\n').Append(Loc.F(on ? "chip2.clickOff" : "chip2.clickOn", StWord(s)));   // beta: the clicks work differently there (two-phase, its own rules) - the hint names the next click again, the owner reverted the 2.3.4 scheme line
-                if (ov) sb.Append('\n').Append(Loc.T("chip2.rmb"));
-            }
+            sb.Append('\n').Append(Loc.T("chip2.cycleRel"));   // the whole three-phase left-click cycle and the right-click reset in one line - the owner asked for the scheme in the hint (2.3.4); in the beta it is the mod's self-defence layer now
             if (!_legacy) sb.Append(RulesNote(unit, l, d));
             return sb.ToString();
         }
@@ -1346,7 +1430,7 @@ namespace AlternativeWeaponsControl
                 if (UnitsW.TryGetValue(__instance, out w) && w.FreeAirSet >= 0) R.Call(ini, "writeValue", sectionName, FreeAirKey, w.FreeAirSet.ToString());
                 if (UnitsW.TryGetValue(__instance, out w) && w.TightAirSet >= 0) R.Call(ini, "writeValue", sectionName, TightAirKey, w.TightAirSet.ToString());
                 if (UnitsW.TryGetValue(__instance, out w) && w.StrictEmcon) R.Call(ini, "writeValue", sectionName, EmconKey, "1");
-                if (UnitsW.TryGetValue(__instance, out w) && w.MaxTurns && w.TurnsPrev != null) R.Call(ini, "writeValue", sectionName, MaxTurnsKey, string.Join(",", Array.ConvertAll(w.TurnsPrev, x => x.ToString())));
+                if (UnitsW.TryGetValue(__instance, out w) && w.MaxTurns) R.Call(ini, "writeValue", sectionName, MaxTurnsKey, w.TurnsPrev != null ? string.Join(",", Array.ConvertAll(w.TurnsPrev, x => x.ToString())) : "1");
                 if (UnitsW.TryGetValue(__instance, out w) && w.TurnsLevel != 2) R.Call(ini, "writeValue", sectionName, MaxTurnsLevelKey, w.TurnsLevel.ToString());
                 if (UnitsW.TryGetValue(__instance, out w) && w.StrictEmcon && w.EmconOff.Count > 0) R.Call(ini, "writeValue", sectionName, EmconOffKey, string.Join(",", w.EmconOff.ConvertAll(x => x.ToString()).ToArray()));
                 if (UnitsW.TryGetValue(__instance, out w) && w.OvCount > 0)
@@ -1364,9 +1448,10 @@ namespace AlternativeWeaponsControl
                     }
                     R.Call(ini, "writeValue", sectionName, OvKey, sb.ToString());
                 }
-                if (UnitsW.TryGetValue(__instance, out w) && _legacy)
+                if (UnitsW.TryGetValue(__instance, out w))
                 {
-                    // the self-defence chips (release): their own value, so a save of this version stays readable by the older ones (they ignore an unknown key)
+                    // the self-defence chips (the release game's middle state; in the beta it is the mod's own layer now): their own value, so a save of this
+                    // version stays readable by the older ones (they ignore an unknown key)
                     var sb = new StringBuilder();
                     for (int st = 0; st < 3; st++)
                         foreach (var kv in w.OvSd[st])
@@ -1390,7 +1475,8 @@ namespace AlternativeWeaponsControl
                     if (string.IsNullOrEmpty(sv) || !Version.TryParse(sv, out v) || v < new Version(RulesFixedIn)) { var uw = W(__instance); uw.OldRules = true; MigrateTightRules(__instance, uw); }
                 }
                 { var mt = R.Call(ini, "readValue", sectionName, MaxTurnsKey, "", false) as string; var pp = string.IsNullOrEmpty(mt) ? null : mt.Split(','); int t0, t1, t2, t3;
-                  if (pp != null && pp.Length == 4 && int.TryParse(pp[0], out t0) && int.TryParse(pp[1], out t1) && int.TryParse(pp[2], out t2) && int.TryParse(pp[3], out t3)) { var uw = W(__instance); uw.MaxTurns = true; _maxTurnsAny = true; uw.TurnsPrev = new[] { t0, t1, t2, t3 }; } }
+                  if (pp != null && pp.Length == 4 && int.TryParse(pp[0], out t0) && int.TryParse(pp[1], out t1) && int.TryParse(pp[2], out t2) && int.TryParse(pp[3], out t3)) { var uw = W(__instance); uw.MaxTurns = true; _maxTurnsAny = true; uw.TurnsPrev = new[] { t0, t1, t2, t3 }; }
+                  else if (mt == "1") { var uw = W(__instance); uw.MaxTurns = true; _maxTurnsAny = true; } }
                 { var ml = R.Call(ini, "readValue", sectionName, MaxTurnsLevelKey, "", false) as string; int lv; if (int.TryParse(ml, out lv) && lv >= 0 && lv <= 3) W(__instance).TurnsLevel = lv; }
                 { var fa = R.Call(ini, "readValue", sectionName, FreeAirKey, "", false) as string; if (fa == "1" || fa == "0") W(__instance).FreeAirSet = fa == "1" ? 1 : 0; }
                 { var ta = R.Call(ini, "readValue", sectionName, TightAirKey, "", false) as string; if (ta == "1" || ta == "0") { var wl = W(__instance); wl.TightAirSet = ta == "1" ? 1 : 0; wl.DocFrame = -1; } }

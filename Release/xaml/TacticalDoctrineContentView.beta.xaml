@@ -13,6 +13,7 @@
 
     <UserControl.Resources>
         <local:EmptyDropTankRuleConverter x:Key="EmptyDropTankRuleConverter"/>
+        <local:CombatDropTankRuleConverter x:Key="CombatDropTankRuleConverter"/>
         <local:TurnAggressivenessConverter x:Key="TurnAggressivenessConverter"/>
         <Style x:Key="DoctrineIconPath" TargetType="{x:Type Path}">
           <Setter Property="Width" Value="24"/>
@@ -218,6 +219,26 @@
                           </Grid>
                         </DataTemplate>
 
+                        <DataTemplate DataType="{x:Type sp:TacticalDoctrineCombatDropTankRule}">
+                          <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="Auto"/>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="5"/>
+                              <ColumnDefinition Width="Auto" MinWidth="75"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox Grid.Column="0" IsChecked="{Binding IsSet, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Content="{Binding LanguageDictionary[tacticaldoctrineoverridedoctrine], Source={StaticResource LanguageResourceInterface}}" Visibility="{Binding IsOverrideable, Converter={StaticResource CollapsedConverter}}" VerticalAlignment="Center" Margin="0,0,30,0"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" IsEnabled="{Binding IsEnabled}" ItemsSource="{Binding Options}" SelectedItem="{Binding Value, Mode=TwoWay}">
+                              <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                  <TextBlock Text="{Binding Converter={StaticResource CombatDropTankRuleConverter}}"/>
+                                </DataTemplate>
+                              </ComboBox.ItemTemplate>
+                            </ComboBox>
+                          </Grid>
+                        </DataTemplate>
+
                         <DataTemplate DataType="{x:Type sp:TacticalDoctrineTurnAggressiveness}">
                           <Grid Margin="0,0,0,10" ToolTip="{Binding Tooltip}">
                             <Grid.ColumnDefinitions>
@@ -298,8 +319,40 @@
                           </Grid>
                         </DataTemplate>
 
+                        <!--  Entry box drawn as an inset field: the theme's box is the same grey as an open rule.  -->
+                        <Style x:Key="AutoEngageInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                          <Setter Property="Background" Value="{StaticResource Brush.Window.Header}"/>
+                          <Setter Property="BorderBrush" Value="{StaticResource Brush.Border.Normal}"/>
+                          <Setter Property="BorderThickness" Value="1"/>
+                          <Setter Property="Padding" Value="4,3"/>
+                          <Setter Property="VerticalContentAlignment" Value="Center"/>
+                          <Setter Property="Template">
+                            <Setter.Value>
+                              <ControlTemplate TargetType="TextBox">
+                                <Border x:Name="Field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                  <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                  <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Brush.Glyph.Normal}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextBox.ForegroundFocus}"/>
+                                  </Trigger>
+                                  <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Field" Property="BorderBrush" Value="{StaticResource Brush.Glyph.SeaPowerRed}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextBox.ForegroundFocus}"/>
+                                  </Trigger>
+                                  <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Field" Property="Opacity" Value="0.5"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextBox.ForegroundDisabled}"/>
+                                  </Trigger>
+                                </ControlTemplate.Triggers>
+                              </ControlTemplate>
+                            </Setter.Value>
+                          </Setter>
+                        </Style>
+
                         <!--  Range window box: red while min exceeds max (the rule is ignored until fixed).  -->
-                        <Style x:Key="AutoEngageRangeBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                        <Style x:Key="AutoEngageRangeBox" TargetType="TextBox" BasedOn="{StaticResource AutoEngageInput}">
                           <Style.Triggers>
                             <DataTrigger Binding="{Binding IsRangeInvalid}" Value="True">
                               <Setter Property="BorderBrush" Value="{StaticResource Brush.Glyph.SeaPowerRed}"/>
@@ -510,7 +563,7 @@
                                         <StackPanel Margin="0,8,12,0">
                                           <TextBlock Text="{Binding LanguageDictionary[tacticaldoctrineautoengagenamedweapons], Source={StaticResource LanguageResourceInterface}}" Style="{StaticResource AutoEngageSectionLabel}" Margin="0,0,0,4"/>
                                           <Grid>
-                                            <TextBox Text="{Binding AmmoSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled}"/>
+                                            <TextBox Text="{Binding AmmoSearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled}" Style="{StaticResource AutoEngageInput}"/>
                                             <TextBlock Text="{Binding LanguageDictionary[encyclopediasearch], Source={StaticResource LanguageResourceInterface}}" Margin="6,0,4,0" VerticalAlignment="Center" Opacity="0.45" IsHitTestVisible="False" Visibility="{Binding ShowAmmoSearchHint, Converter={StaticResource CollapsedConverter}}"/>
                                           </Grid>
                                           <Border BorderBrush="{StaticResource Brush.Border.Normal}" BorderThickness="1,0,1,1" Visibility="{Binding HasAmmoSearchResults, Converter={StaticResource CollapsedConverter}}">
@@ -560,7 +613,7 @@
                                       <TextBlock Text="{Binding LanguageDictionary[tacticaldoctrineautoengageruleconditions], Source={StaticResource LanguageResourceInterface}}" Style="{StaticResource AutoEngageSectionLabel}" Margin="0,0,16,4"/>
                                       <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                                         <TextBlock Text="{Binding LanguageDictionary[tacticaldoctrineautoengagecondmaxrange], Source={StaticResource LanguageResourceInterface}}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBox Text="{Binding MaxRangeText, Mode=TwoWay}" IsEnabled="{Binding IsEnabled}" MinWidth="60" VerticalAlignment="Center"/>
+                                        <TextBox Text="{Binding MaxRangeText, Mode=TwoWay}" IsEnabled="{Binding IsEnabled}" MinWidth="60" VerticalAlignment="Center" Style="{StaticResource AutoEngageInput}"/>
                                       </StackPanel>
                                       <CheckBox Content="{Binding LanguageDictionary[tacticaldoctrineautoengagecondtargetingus], Source={StaticResource LanguageResourceInterface}}" IsChecked="{Binding OnlyIfTargetingUs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled}" VerticalAlignment="Center" Margin="0,0,16,4"/>
                                       <CheckBox Content="{Binding LanguageDictionary[tacticaldoctrineautoengagecondclosing], Source={StaticResource LanguageResourceInterface}}" IsChecked="{Binding OnlyIfClosing, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsEnabled}" VerticalAlignment="Center" Margin="0,0,16,4"/>
@@ -577,7 +630,7 @@
                                           </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                       </ComboBox>
-                                      <TextBox Text="{Binding SaturationValueText, Mode=TwoWay}" IsEnabled="{Binding IsEnabled}" Width="50" Margin="8,0,0,0" VerticalAlignment="Center"
+                                      <TextBox Text="{Binding SaturationValueText, Mode=TwoWay}" IsEnabled="{Binding IsEnabled}" Width="50" Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource AutoEngageInput}"
                                                Visibility="{Binding HasSaturationValue, Converter={StaticResource CollapsedConverter}}"/>
                                       <TextBlock Text="%" Margin="3,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsSaturationPercent, Converter={StaticResource CollapsedConverter}}"/>
                                     </StackPanel>
@@ -690,7 +743,7 @@
                               <Button Content="{Binding LanguageDictionary[lightailogexport], Source={StaticResource LanguageResourceInterface}}" Command="{Binding ExportProfileCommand}" IsEnabled="{Binding HasSelectedProfile}" Margin="3,0,0,0" Padding="7,2" Focusable="False"/>
                               <Button Content="{Binding LanguageDictionary[tacticaldoctrineautoengageimport], Source={StaticResource LanguageResourceInterface}}" Command="{Binding ImportProfilesCommand}" Margin="3,0,0,0" Padding="7,2" Focusable="False"/>
                               <Grid Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBox MinWidth="130" Text="{Binding NewProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBox MinWidth="130" Text="{Binding NewProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource AutoEngageInput}"/>
                                 <TextBlock Text="{Binding LanguageDictionary[storeseditornewpresethint], Source={StaticResource LanguageResourceInterface}}" Margin="6,0,4,0" VerticalAlignment="Center" Opacity="0.45" IsHitTestVisible="False" Visibility="{Binding ShowNewProfileHint, Converter={StaticResource CollapsedConverter}}"/>
                               </Grid>
                               <Button Content="{Binding LanguageDictionary[storeseditorsavepreset], Source={StaticResource LanguageResourceInterface}}" Command="{Binding SaveProfileCommand}" Margin="3,0,0,0" Padding="7,2" Focusable="False"/>

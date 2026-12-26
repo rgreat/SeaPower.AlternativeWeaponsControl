@@ -38,7 +38,9 @@ namespace AlternativeWeaponsControl
                                          BtnLine = Color.FromRgb(70, 76, 86), None = Color.FromRgb(63, 69, 78),
                                          BtnHover = Color.FromRgb(58, 66, 77),
                                          CeaseBg = Color.FromRgb(70, 34, 32), CeaseHover = Color.FromRgb(112, 46, 42), CeaseLine = Color.FromRgb(140, 64, 58), CeaseInk = Color.FromRgb(240, 176, 166),
-                                         ReloadBg = Color.FromRgb(30, 50, 68), ReloadHover = Color.FromRgb(42, 76, 104), ReloadLine = Color.FromRgb(62, 108, 140), ReloadInk = Color.FromRgb(168, 212, 240), BandBg = Color.FromArgb(22, 79, 179, 217), BandLine = Color.FromArgb(70, 79, 179, 217);
+                                         ReloadBg = Color.FromRgb(30, 50, 68), ReloadHover = Color.FromRgb(42, 76, 104), ReloadLine = Color.FromRgb(62, 108, 140), ReloadInk = Color.FromRgb(168, 212, 240), BandBg = Color.FromArgb(22, 79, 179, 217), BandLine = Color.FromArgb(70, 79, 179, 217),
+                                         SelHover = Color.FromRgb(72, 130, 156),   // the lighter hover of the chosen button (the pattern of the tab's chosen status buttons): the mouse on it still answers
+                                         RowHover = Color.FromArgb(22, 255, 255, 255);   // the faint white strip of a table row under the mouse (a list row, not a button)
             static readonly List<KeyValuePair<Color, SolidColorBrush>> _brushes = new List<KeyValuePair<Color, SolidColorBrush>>();
             // one brush per colour: the tab is refreshed every 0.3 s and made a native Noesis brush for every call (nothing changes a brush after it is set)
             public static SolidColorBrush B(Color c)
@@ -491,7 +493,9 @@ namespace AlternativeWeaponsControl
             {
                 var t = T(Loc.T("dom." + i), WC.Dim, 10.5f); t.HorizontalAlignment = HorizontalAlignment.Center;
                 // a click: the chips of every weapon of the unit against this domain at once (as a section chip, over all sections); right click: back to the rules
-                var hb2 = new Border { Child = t, Background = WC.Clear, Padding = new Thickness(4f, 1f, 4f, 1f), CornerRadius = new CornerRadius(3f), HorizontalAlignment = HorizontalAlignment.Center, Cursor = Cursors.Hand };
+                // the border fills the chip column and pads 2 (was centred with 4): "MSL" + 2 x 4 padding is wider than ColChip = 26, the border overhung the
+                // column by a pixel and a half each side and the grid clipped the M (the owner); stretched, it can never be wider than the column itself
+                var hb2 = new Border { Child = t, Background = WC.Clear, Padding = new Thickness(2f, 1f, 2f, 1f), CornerRadius = new CornerRadius(3f), HorizontalAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand };
                 SetTip(hb2, Loc.F("tab.autoAgainst", Loc.T("domLong." + i)) + "\n\n" + Loc.T("tab.domClickTip"));
                 Hover(hb2, null, WC.BtnHover);
                 int dd = Domains[i];
@@ -865,7 +869,7 @@ namespace AlternativeWeaponsControl
             item(chip(Chip.RuleOff | Chip.On | Chip.Ov), Loc.T("legend.ovOn"));
             item(chip(Chip.RuleOn | Chip.Off | Chip.Ov), Loc.T("legend.ovOff"));
             item(chip(Chip.RuleOn | Chip.RuleOff | Chip.On | Chip.Off), Loc.T("legend.mixed"));
-            line(Loc.T(_legacy ? "legend.click" : "legend.clickBeta"), WC.Dim, 12f);
+            line(Loc.T("legend.click"), WC.Dim, 12f);   // the three-phase click everywhere now: in the beta it is the mod's self-defence layer (2.4.x)
             line(Loc.T("legend.manual"), WC.Dim, 12f);
 
             var gap = new Border { Height = 6f }; sp.Children.Add(gap);

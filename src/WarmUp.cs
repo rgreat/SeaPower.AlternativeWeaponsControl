@@ -153,13 +153,14 @@ namespace AlternativeWeaponsControl
 
         // The newer game (0.9.3 beta): WarmUp() only makes the launcher hot, the count of the warm-up is gone; the launcher's "reload cycle" is a flag
         // (_reloadCycleReady) that the game sets when a count ends after the load began and clears on a load / after the idle shut-down.
-        // Probed once by the method the game asks it with; the release game and 0.9.2 have neither, nothing below runs for them.
+        // Probed once by the method the game asks it with (release 0.9.3: NeedsReloadCycleBeforeFiring; beta 261216 renamed it to ReloadWaitBeforeFiring,
+        // the flag / WaitForReloadCycle / OnReloadTimerElapsed / _loadStartedTime set is unchanged); older games have neither, nothing below runs for them.
         static bool? _cycleModel;
         static bool CycleModel()
         {
             if (_cycleModel == null)
             {
-                try { _cycleModel = _tLauncher != null && _tLauncher.GetMethod("NeedsReloadCycleBeforeFiring", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null; }
+                try { _cycleModel = _tLauncher != null && (_tLauncher.GetMethod("NeedsReloadCycleBeforeFiring", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null || _tLauncher.GetMethod("ReloadWaitBeforeFiring", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null); }
                 catch { _cycleModel = false; }
             }
             return _cycleModel.Value;

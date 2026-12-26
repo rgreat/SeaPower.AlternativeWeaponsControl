@@ -101,6 +101,22 @@ namespace AlternativeWeaponsControl
             D("sam.ready", "Ready. ");
             D("sam.putAwayIn", "The missiles are put away {0} after the last use. ");
             D("sam.putAway", "Click: put the missiles away");
+            // ---- flight deck (launches without full ammunition)
+            D("lbl.Aircraft/ShortAmmoLaunches", "Flight Deck: launch without full ammunition");
+            D("fd.warnHeader", "Not enough ammunition");
+            D("fd.warnBody", "Launch of {0} x {1}: the ship holds less ammunition than the loadout needs:");
+            D("fd.warnLine", "{0}: need {1}, on board {2} ({3} per aircraft)");
+            D("fd.warnPoints", "General ammunition: need {0}, on board {1}");
+            D("fd.warnProceed", "Launch anyway");
+            D("fd.tipLine", "{0}: on board {1} / {2}, {3} per aircraft");
+            D("fd.tipPoints", "General ammunition: {0} / {1}");
+            D("fd.stockLine", "{0}: on board {1} / {2}");
+            D("fd.tipNone", "No accounted ammunition in this loadout.");
+            D("fd.tipGeneralLine", "{0}: up to {1} ({2} pts apiece)");
+            D("fd.tipGeneralFree", "{0}: free");
+            D("fd.inStorage", "in storage");
+            D("fd.prepTime", "Preparation Time:");
+            D("fd.combatRadius", "Combat Radius:");
             // ---- characteristics
             D("spec.upTo", "up to "); D("spec.nm", " nm"); D("spec.kt", " kt"); D("spec.pwr", "pwr ");
             D("spec.guidance", "Guidance: {0}"); D("spec.range", "Range, nm: {0}");
@@ -145,7 +161,7 @@ namespace AlternativeWeaponsControl
             D("chip2.clickOn", "Click: automatic fire on at Weapons {0}.");
             D("chip2.clickOff", "Click: automatic fire off at Weapons {0}.");
             D("chip2.cycleRel", "Left click: automatic fire -> self-defence -> off -> automatic fire, and so on (self-defence: fires only at the unit's threats and attackers). Right click: back to the Standing Orders.");
-            D("chip2.rulesSd", "Standing Orders: self-defence only at Weapons Tight (the launchers answer the unit's threats and attackers).");
+            D("chip2.rulesSd", "Standing Orders: self-defence only (the launchers answer the unit's threats and attackers; release: at Weapons Tight, beta: the cells with the shield).");
             D("chip2.rmb", "Right click: back to the Standing Orders.");
             D("chip2.mixed", "{0} ({1}), at Weapons {2}: the launchers differ:");
             D("chip2.rulesYes", "orders: yes");
@@ -160,13 +176,13 @@ namespace AlternativeWeaponsControl
             D("tab.onTightPart", "\nAmber: only some of the weapons engage aircraft on Weapons Tight (the Standing Orders say so). Click: all of them.");
             D("tab.emcon", "Strict EMCON");
             D("tab.emconTip", "Turns the radars of this unit off, and none can be turned on, even to engage a target. Radar directors that serve only guns keep working as silent optical directors.");
-            D("tab.maxTurns", "Max-rate turns"); D("tab.maxTurnsTip", "Overrides the Standing Orders of this aircraft: \"Aircraft turns out of combat\" and \"Aircraft turns in combat\" both become Max rate, and on its route the aircraft turns with all the load factor it has. Press again to return what the unit had before.");
+            D("tab.maxTurns", "Max-rate turns"); D("tab.maxTurnsTip", "The aircraft turns with all the load factor it has, from the chosen minimum speed up (the arrow), and banks as steeply as the turn needs. Where the game's Standing Orders carry the aircraft turn modes, they are set to Max rate while the switch is on. Press again to return what the unit had before.");
             D("tab.gTip", "Current load factor of the aircraft: + pulls up, - pushes down (G).");
             D("tab.turnsLvl0", "Limit: minimum speed {0} kt");
             D("tab.turnsLvl1", "Low: minimum speed {0} kt");
             D("tab.turnsLvl2", "Optimal: minimum speed {0} kt");
             D("tab.turnsLvl3", "High: minimum speed {0} kt");
-            D("tab.turnsLvlTip", "Minimum speed for the extra maneuverability out of combat. Under it the aircraft turns only as the game's Max rate mode does (no speed loss).");
+            D("tab.turnsLvlTip", "Minimum speed for the extra maneuverability. Under it the aircraft turns as the game turns it by default (no speed loss).");
 
 
             D("tip.offline", "{0}: the system cannot be controlled."); D("st.searchLost", "Search sensor inoperable: {0}");
@@ -192,8 +208,7 @@ namespace AlternativeWeaponsControl
             D("so.viewTip.1", "Available: all the weapons of the present units, set or not.");
             D("so.viewTip.2", "Everything: all the weapons of the present units and the rules of this tab for weapons that are not in them.");
                         D("so.hintShift", "Shift + click on the title of this section opens the table in a window of its own.");
-            D("so.expandTip", "Show the target categories");
-            D("so.hintClick", "Left click: toggle between {5}, {6}, {7}, {0}, then default. Right click: reset to default. A circle in a group line sets all its ammunition types at once; the arrow opens the single types. A click on a domain heading ({8}) opens its target categories.");
+            D("so.hintClick", "Left click: the window with all the variants of the cell - the levels, and the same levels in self-defence. Right click: reset to default. A circle in a group line sets all its ammunition types at once; the arrow opens the single types. A click on a domain heading ({8}) opens the window for the whole column, the arrow of the heading folds and unfolds its target categories, right click resets the whole column to the default.");
             D("so.lvlDesc.0", "{0}: the weapon does not fire by itself.");
             D("so.lvlDesc.1", "{1}: the weapon fires by itself only while its weapon status is {1}.");
             D("so.lvlDesc.2", "{2}: the weapon fires by itself while its weapon status is {2} or {1}.");
@@ -203,13 +218,14 @@ namespace AlternativeWeaponsControl
             D("so.tipAbove", "Not set in this tab: the level of the tab above applies.");
             D("so.tipRules", "Not set in any tab: the Standing Orders rules decide.");
             D("so.tipMixed", "Mixed - this circle covers several different settings:");
-            D("so.tipMixedClick", "Left click sets all of them to {1}.\nRight click resets all of them to default.");
-            D("so.tipClick", "Left click: toggle between {5}, {6}, {7}, {0}, then default.\nRight click: reset to default.");
+            D("so.tipMixedClick", "Left click: the window with all the variants, for all of them.\nRight click resets all of them to default.");
+            D("so.tipClick", "Left click: the window with all the variants - the levels, and the same levels in self-defence.\nRight click: reset to default.");
+            D("so.sdTag", "SD");
+            D("so.sdDesc", "Self-defence: fires only at the unit's threats and attackers - the weapons in flight at it, an identified hostile attacking it right now; the ordinary contacts of the domain stay untouched.");
             D("so.srcSet", "set in this tab");
             D("so.srcAbove", "from the level above");
             D("so.srcRules", "by the rules of the game");
             D("so.more", "and {0} more");
-            D("so.collapseTip", "Back to the group");
             D("so.weaponsTip", "Weapon groups and their ammunition types. A click on a group opens its single types.");
             D("dom.tip.0", "Air targets: large, medium and small aircraft and helicopters.");
             D("dom.tip.1", "Weapons in flight: incoming anti-ship missiles and all other incoming weapons.");
@@ -225,6 +241,21 @@ namespace AlternativeWeaponsControl
             D("tgt.6", "Ships: surface ships and boats.");
             D("tgt.7", "Surfaced submarines: submarines that are not submerged.");
             D("so.hint", "Levels are the game's own settings for automatic engagement: how readily a weapon fires by itself. {0}: never. {1}: only while the weapon status is {1}. {2}: while the status is {2} or {1}. {3}: at any weapon status, even on {4}. A level is a rule of this tab: ammunition type x target category.");
+            D("so.hintSd", "The shield is the self-defence modifier of a level (the picker window's right column): the level answers only the unit's threats and attackers. It is the game's own rule condition (only targets aiming at the unit) - the game enforces it itself, saves it with the doctrine and shows it in its rule list.");
+            D("so.pk.title", "Set rules for {0}");
+            D("so.pk.levels", "Fire at will");
+            D("so.pk.sdHead", "Self-defence");
+            D("so.pk.sdRow", "{0} - Self-defence");
+            D("so.pk.sdTip", "Only the unit's threats and attackers - the weapons in flight at it, a hostile attacking it right now; the ordinary contacts stay untouched.");
+            D("so.pk.headPlain", "Automatic fire by the weapon status: the weapon engages by itself any contact of the target category the rules allow.");
+            D("so.pk.headSd", "The same levels with the shield: the weapon fires by itself only at the unit's threats and attackers - the ordinary contacts of the domain stay untouched.");
+            D("so.pk.colWho", "all weapons");
+            D("so.pk.colTip", "Click: set the fire rules of the whole column at once - every weapon of the tab against this domain. Right click: the whole column back to the default, as a right click on a chip does for one cell.");
+            D("so.pk.colTip1", "Click: set the fire rules of the whole column at once - every weapon of the tab against this domain. Right click: the whole column back to the default, as a right click on a chip does for one cell.");
+            D("so.pk.catTip", "Click: set the fire rules of the whole column at once - every weapon of the tab against this target category. Right click: the column back to the default, as a right click on a chip does for one cell.");
+            D("so.pk.triTip", "Fold / unfold the domain's target categories.");
+            D("so.pk.def", "Default");
+            D("so.pk.apply", "Click: set it and close.");
             D("so.presets", "Presets:");
             D("so.presetDefault", "Default");
             D("so.presetDefaultBuiltIn", "built-in values");
@@ -245,10 +276,10 @@ namespace AlternativeWeaponsControl
             D("pick.holdfire", "Hold Fire"); D("pick.autofree", "Auto-fire on Free"); D("pick.autotight", "Auto-fire on Tight"); D("pick.autohold", "Auto-fire on Hold");
             // ---- legend
             D("legend.dom", "AIR · MSL · SUR · SUB · LND - may the AI use the launcher by itself against aircraft, missiles and torpedoes, surface ships, submarines, land targets:");
-            D("legend.chip", "Inner dot: what the launchers do at the unit's current weapons status - automatic fire (green), self-defence only (yellow, fires at the unit's threats and attackers) or nothing (empty), by the Standing Orders or by your override. Ring: green by the Standing Orders, grey off, yellow their self-defence at Weapons Tight, orange your override (self-defence included).");
+            D("legend.chip", "Inner dot: what the launchers do at the unit's current weapons status - automatic fire (green), self-defence only (yellow, fires at the unit's threats and attackers) or nothing (empty), by the Standing Orders or by your override. Ring: green by the Standing Orders, grey off, yellow their self-defence (release: at Weapons Tight; beta: the cells with the shield), orange your override (self-defence included).");
             D("legend.ruleOn", "automatic, as the Standing Orders say");
             D("legend.ruleOff", "no automatic fire, as the Standing Orders say");
-            D("legend.ruleSd", "self-defence by the Standing Orders (at Weapons Tight): the launchers answer the unit's threats and attackers without your click");
+            D("legend.ruleSd", "self-defence by the Standing Orders (release: at Weapons Tight; beta: the cells with the shield): the launchers answer the unit's threats and attackers without your click");
             D("legend.sd", "self-defence only, your override - the launchers fire at the unit's threats and attackers, the other contacts stay untouched (a click sets it; right click returns to the Standing Orders)");
             D("legend.ovOn", "your override: automatic although the Standing Orders do not allow it");
             D("legend.ovOff", "your override: off although the Standing Orders allow it");
@@ -287,7 +318,7 @@ namespace AlternativeWeaponsControl
             D("set.resizeTip", "Drag to resize");
             D("tabs.panel", "Weapons panel"); D("tabs.engagement", "Engagement"); D("tabs.ai", "Fixes"); D("tabs.guns", "Guns"); D("sub.targeting", "Targeting"); D("sub.accuracy", "Accuracy");
             D("tabs.debug", "Debug");             D("grp.panel", "Panel"); D("grp.samButton", "SAM readiness button"); D("grp.sam", "SAM"); D("grp.orders", "Orders");
-            D("grp.fireControl", "Fire control"); D("grp.ships", "Ships"); D("grp.fighters", "Fighters"); D("grp.global", "Global"); D("grp.directors", "Directors"); D("grp.ammoFix", "Ammunition");
+            D("grp.fireControl", "Fire control"); D("grp.ships", "Ships"); D("grp.fighters", "Fighters"); D("grp.flightDeck", "Flight Deck"); D("grp.global", "Global"); D("grp.directors", "Directors"); D("grp.ammoFix", "Ammunition");
             D("grp.tightAir", "On Tight: engage hostile aircraft"); D("lbl.Fire/TightAirOwn", "On Tight by default: your and allied ships");
             D("grp.freeAir", "On Free: unidentified aircraft"); D("grp.targeting", "Target selection"); D("grp.diagnostics", "Diagnostics");             D("lbl.UI/ClickVolume", "Click sound volume");
             D("unit.UI/ClickVolume", "0..1 · 0 = no sound");
@@ -316,6 +347,7 @@ namespace AlternativeWeaponsControl
             D("lbl.Ships/NoAirChase", "No chasing air targets"); D("lbl.Fire/KeepOrdersUnseenTarget", "Orders wait for an unseen target");
             D("lbl.Aircraft/GunsWhenMissilesOff", "Fighters: guns when missiles are off");
             D("lbl.Aircraft/KeepClickedAirTarget", "Fighters: keep a clicked air target");
+            D("lbl.Aircraft/TurnBleedRateMax", "Max-rate turns: fastest speed loss");
             D("lbl.Guns/AimBeyondMaxRange", "Aim guns at targets beyond max range");
             D("lbl.Guns/EngageOutsideSector", "Engage targets outside the firing sector");
             D("lbl.Guns/RememberTargets", "Remember earlier targets");

@@ -55,7 +55,11 @@ namespace AlternativeWeaponsControl
         // colored words in a tooltip: U+0001 + a letter + text + U+0002 (n never, f free, t tight, a always / hold, w weapon, c target, k source)
         static string Mk(char code, string text) { return "\u0001" + code + text + "\u0002"; }
         static char SoCode(int level) { return level == SoFree ? 'f' : level == SoTight ? 't' : level == SoHold ? 'a' : 'n'; }
-        static string SoNameM(int level) { return Mk(SoCode(level), SoName(level)); }
+        static string SoNameM(int level)
+        {
+            string t = Mk(SoCode(SoLvlOf(level)), SoName(SoLvlOf(level)));
+            return SoIsSd(level) ? t + " " + Mk('k', "[" + Loc.T("so.sdTag") + "]") : t;
+        }
         static Color MkColor(char code)
         {
             switch (code)
@@ -103,12 +107,20 @@ namespace AlternativeWeaponsControl
 
         static bool SoAvailable { get { return !_legacy && RulesAvailable; } }
 
-        /// <summary>The icon of a level: Never = the palm; the three levels of auto-fire = the same crosshair (ring, four marks, centre dot) in the level colour: green Free, yellow Tight, red Hold.</summary>
-        static FrameworkElement SoShape(int level, Color c, float size)
+        /// <summary>The level value with the self-defence bit (SoSdBit) decoded: the level (0 Never, 1 Free, 2 Tight, 3 Always) and the modifier.</summary>
+        static int SoLvlOf(int v) { return v >= SoSdBit ? v - SoSdBit : v; }
+        static bool SoIsSd(int v) { return v >= SoSdBit && v - SoSdBit != SoOff; }
+
+        /// <summary>The icon of a level: Never = the palm; the three levels of auto-fire = the same crosshair (ring, four marks, centre dot) in the level colour: green Free, yellow Tight, red Hold -
+        /// in self-defence the crosshair becomes the shield (2.4.x, the owner): the level keeps its colour, the shield says "only the threats".</summary>
+        static FrameworkElement SoShape(int level, Color c, float size, bool sd = false)
         {
             if (level == SoOff)
                 return new Path { Data = Geometry.Parse(IconPalm), Fill = WC.B(c), Stretch = Stretch.Uniform, Width = size, Height = size,
                                   HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0f, 0f, 1f, 0f), IsHitTestVisible = false };   // the palm's mass lies right of its box centre: moved half a pixel left
+            if (sd)
+                return new Path { Data = Geometry.Parse(IconShield), Fill = WC.B(Color.FromArgb(77, c.R, c.G, c.B)), Stroke = WC.B(c), StrokeThickness = 1.6f, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                                  Stretch = Stretch.Uniform, Width = size * 1.1f, Height = size * 1.1f, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };   // the shield's inside is the pen colour at 70% transparency (30% opaque; the owner: "прозрачность = 70%")
             float sz = size * 1.15f;
             const string d = "M 12 2 L 12 6 M 12 18 L 12 22 M 2 12 L 6 12 M 18 12 L 22 12 M 6 12 A 6 6 0 1 0 18 12 A 6 6 0 1 0 6 12 Z";   // one crosshair for Free / Tight / Hold: the level is the colour
             var g = new Grid { Width = sz, Height = sz, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
@@ -148,13 +160,13 @@ namespace AlternativeWeaponsControl
                                           HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0f, 0f, 11f, 0f), IsHitTestVisible = false });
                 return g;
             }
-            Color c = SoColor(level), ico = level == SoOff ? SoPalmC : c;
+            Color c = SoColor(SoLvlOf(level)), ico = SoLvlOf(level) == SoOff ? SoPalmC : c;
             var ring = new Ellipse { Width = D, Height = D, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             if (state == 0) { ring.Fill = WC.B(Color.FromArgb(51, ico.R, ico.G, ico.B)); ring.Stroke = WC.B(c); ring.StrokeThickness = 1.8f; }
             else if (state == 1) { ring.Fill = WC.B(Color.FromArgb(51, ico.R, ico.G, ico.B)); ring.Stroke = WC.B(SoFollowC); ring.StrokeThickness = 1.8f; ring.StrokeDashArray = "2.2 1.6"; }
             else { ring.Fill = WC.B(Color.FromArgb(51, ico.R, ico.G, ico.B)); ring.Stroke = WC.B(SoRuleC); ring.StrokeThickness = 1.4f; }
             g.Children.Add(ring);
-            g.Children.Add(SoShape(level, state == 3 ? Color.FromArgb(205, ico.R, ico.G, ico.B) : ico, 13f));
+            g.Children.Add(SoShape(SoLvlOf(level), state == 3 ? Color.FromArgb(205, ico.R, ico.G, ico.B) : ico, 13f, SoIsSd(level)));
             return g;
         }
 
@@ -1023,7 +1035,7 @@ namespace AlternativeWeaponsControl
                         for (int i = 0; i < rules.Count; i++)
                         {
                             var rule = rules[i];
-                            if (rule == null || R.B(R.P(rule, "HasConditions")) || !(bool)_miMatches.Invoke(rule, new object[] { dom, clsv, catv, r.Ammo, null })) continue;
+                            if (rule == null || !RulePlainOrSd(rule) || !(bool)_miMatches.Invoke(rule, new object[] { dom, clsv, catv, r.Ammo, null })) continue;   // a self-defence rule decides too (its condition is the shield)
                             no = i + 1; break;
                         }
                     }
@@ -1061,11 +1073,17 @@ namespace AlternativeWeaponsControl
             return lv;
         }
 
+        /// <summary>Right click on a cell: back to the level above (the rule of this tab goes away). The left click opens the window with all the variants -
+        /// the levels and their self-defence (SoPicker, 2.4.x; the old cycle through them is gone there).</summary>
         void SoClick(SoCtx c, List<SoRow> rows, int[] cats, bool clear, bool group)
         {
-            int state, level; bool aS, aF;
-            SoState(c, rows, cats, out state, out level, out aS, out aF);
-            int next = clear ? SoNone : state == 0 ? (level == SoFree ? SoTight : level == SoTight ? SoHold : level == SoHold ? SoOff : SoNone) : SoFree;
+            SoSetCell(c, rows, cats, group, SoNone);
+        }
+
+        /// <summary>Sets the cell(s) to the level (with the self-defence bit, SoNone = reset): a group line - one rule for the whole weapon class (the ammunition's
+        /// own rules in it go away), one ammunition - its own rule (an exception to its group's).</summary>
+        void SoSetCell(SoCtx c, List<SoRow> rows, int[] cats, bool group, int next)
+        {
             int dm = SoDomMask(c);
             SoEdit(c.Set, dm, map =>
             {
@@ -1080,6 +1098,23 @@ namespace AlternativeWeaponsControl
                         if (!r.Cat[cat]) continue;
                         int[] lv; if (!map.TryGetValue(r.Ammo, out lv)) { lv = new int[10]; for (int i = 0; i < 10; i++) lv[i] = SoNone; map[r.Ammo] = lv; }
                         lv[cat] = next;
+                    }
+            });
+            SoChanged(c);
+        }
+
+        /// <summary>Sets the whole column of a domain heading: every section's class rules of the tab for the domain's categories (the same a click on every
+        /// group line would do, one click), the ammunition's own exceptions there go away. SoSetSection works per section: the classes are the section's.</summary>
+        void SoSetColumn(SoCtx c, List<SoRow> rows, int[] cats, int next)
+        {
+            int dm = SoDomMask(c);
+            SoEdit(c.Set, dm, map =>
+            {
+                foreach (var secRows in SoBySection(rows))
+                    foreach (var cat in cats)
+                    {
+                        bool any = false; foreach (var r in secRows) if (r.Cat[cat]) any = true;
+                        if (any) SoSetSection(map, secRows, dm, cat, next);
                     }
             });
             SoChanged(c);
@@ -1130,7 +1165,7 @@ namespace AlternativeWeaponsControl
                     var tb = new Border { Child = T(AeLabel("Domain", Enum.ToObject(_tAeDomain, d)), on ? WC.Text : WC.Dim, 11.5f + F), Padding = new Thickness(12f, 4f, 12f, 4f), Margin = new Thickness(0f, 0f, 4f, 0f),
                                           Background = WC.B(on ? WC.Sel : WC.BtnBg), BorderBrush = WC.B(WC.BtnLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f) };
                     SetTipWrap(tb, Loc.T("so.domTab"));
-                    if (!on) Hover(tb, WC.BtnBg, WC.BtnHover);
+                    Hover(tb, on ? (Color?)WC.Sel : WC.BtnBg, on ? WC.SelHover : WC.BtnHover);   // the chosen tab answers the mouse with the lighter colour too
                     Click(tb, () => { So.Dom = dd; c.Rows = null; c.Own = null; c.Above.Clear(); c.Rule.Clear(); c.AboveSig = null; SoRefill(c); });
                     tabs.Children.Add(tb);
                 }
@@ -1151,6 +1186,7 @@ namespace AlternativeWeaponsControl
                                      BorderBrush = WC.B(WC.BtnLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f) };
                 SetTipWrap(b, Loc.T("so.viewTip." + k));
                 Click(b, () => { So.View = mode; SoRefill(c); });
+                Hover(b, on ? (Color?)WC.Sel : WC.BtnBg, on ? WC.SelHover : WC.BtnHover);   // the chosen one answers the mouse with the lighter colour, as on the Weapons tab
                 view.Children.Add(b);
             }
             bar.Children.Add(view);
@@ -1170,20 +1206,49 @@ namespace AlternativeWeaponsControl
                 int dd = d; var all = DomainCats[d]; bool can = all.Length > 1, open = can && So.OpenDomains.Contains(d);
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_soDomW[d]) });
                 var hp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                if (can) hp.Children.Add(new Path { Data = Geometry.Parse("M 0 0 L 7 5 L 0 10 Z"), Fill = WC.B(open ? WC.Text : WC.Sub), Width = 7f, Height = 10f, Stretch = Stretch.None, Margin = new Thickness(0f, 0f, 4f, 0f),
-                                                    RenderTransform = open ? WC.Rot90 : null, RenderTransformOrigin = new Point(0.5f, 0.5f), VerticalAlignment = VerticalAlignment.Center });
-                hp.Children.Add(T(Loc.T("dom." + d), open ? WC.Text : WC.Dim, 10.5f + F));
-                var hb = new Border { Child = hp, Background = WC.Clear, Padding = new Thickness(0f, 2f, 0f, 2f), VerticalAlignment = VerticalAlignment.Center };
+                if (can)
+                {
+                    // the arrow is a sibling of the heading, not a child inside it (the owner: the two highlight separately - the
+                    // arrow's light must not switch the heading on, the heading's light must not cover the arrow). A click folds /
+                    // unfolds the domain's target category columns and stays out of the heading's own click (the column picker):
+                    // separate elements now, and Click marks the event handled anyway. The border is the click target (padding 4 at
+                    // the right + the arrow 7 wide = the same 11 px the column width budget carries for the arrow, the columns do
+                    // not move); the path itself is not hit-testable, the whole padded area answers.
+                    var tri = new Path { Data = Geometry.Parse("M 0 0 L 7 5 L 0 10 Z"), Fill = WC.B(open ? WC.Text : WC.Sub), Width = 7f, Height = 10f, Stretch = Stretch.None,
+                                         RenderTransform = open ? WC.Rot90 : null, RenderTransformOrigin = new Point(0.5f, 0.5f), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+                    var tw = new Border { Child = tri, Background = WC.Clear, Padding = new Thickness(0f, 4f, 4f, 4f), VerticalAlignment = VerticalAlignment.Center };
+                    Hover(tw, null, WC.RowHover);   // the arrow lights up alone, the heading stays dark while the mouse is on the arrow
+                    SetTipWrap(tw, Loc.T("so.pk.triTip"));
+                    Click(tw, () => { try { if (!So.OpenDomains.Remove(dd)) So.OpenDomains.Add(dd); SoRefill(c); } catch (Exception ex) { Trace("so dom click: " + ex); } });
+                    hp.Children.Add(tw);
+                }
+                var hb = new Border { Child = T(Loc.T("dom." + d), open ? WC.Text : WC.Dim, 10.5f + F), Background = WC.Clear, Padding = new Thickness(0f, 2f, 0f, 2f), VerticalAlignment = VerticalAlignment.Center };
                 if (open) { var band = SoBand(col, 1 + all.Length, 0f); head.Children.Insert(0, band); }
-                if (can) { Click(hb, () => { if (!So.OpenDomains.Remove(dd)) So.OpenDomains.Add(dd); SoRefill(c); }); hb.Cursor = Cursors.Hand; }
-                SetTipWrap(hb, Loc.T("dom.tip." + d) + (can ? "\n" + Loc.T(open ? "so.collapseTip" : "so.expandTip") : ""));
-                Grid.SetColumn(hb, col++); head.Children.Add(hb);
+                // left click: the fire rules of the whole column (the owner: set the rules for the entire column at once); the
+                // arrow folds / unfolds the target categories; right click: the whole column back to the default - what a right
+                // click on a chip does for one cell, here for every weapon of the tab at once (SoSetColumn with SoNone: the
+                // sections' class rules and the ammunition's exceptions of these categories go away)
+                Click(hb, () => { try { OpenSoPicker(c, AeLabel("Domain", Enum.ToObject(_tAeDomain, dd)) + " (" + Loc.T("so.pk.colWho") + ")", rows, all, true, true, hb); } catch (Exception ex) { Trace("so col click: " + ex); } });
+                hb.MouseRightButtonUp += (s, e) => { try { SoSetColumn(c, rows, all, SoNone); } catch (Exception ex) { Trace("so col reset: " + ex); } e.Handled = true; };
+                Hover(hb, null, WC.BtnHover);   // the heading lights up under the mouse, as the domain headings of the Weapons tab do
+                SetTipWrap(hb, Loc.T("dom.tip." + d) + "\n" + Loc.T(can ? "so.pk.colTip" : "so.pk.colTip1"));
+                hp.Children.Add(hb);
+                Grid.SetColumn(hp, col++); head.Children.Add(hp);
                 if (open)
                     foreach (var cat in all)
                     {
                         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_soCatW[cat]) });
-                        var t = T(AeLabel("Target", Enum.ToObject(_tAeCat, cat)), WC.Sub, 10f + F); t.TextWrapping = TextWrapping.Wrap; t.TextAlignment = TextAlignment.Center; t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; t.Background = WC.Clear; SetTipWrap(t, Loc.T("tgt." + cat));
-                        Grid.SetColumn(t, col++); head.Children.Add(t);
+                        var t = T(AeLabel("Target", Enum.ToObject(_tAeCat, cat)), WC.Sub, 10f + F); t.TextWrapping = TextWrapping.Wrap; t.TextAlignment = TextAlignment.Center; t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center;
+                        // the category heading is its own button (the owner: the unfolded columns answer the mouse too): left click -
+                        // the picker for this one target category's column, right click - the column back to the default; the same
+                        // the domain heading does for its categories at once, here narrowed to the one category
+                        int cc = cat;
+                        var cb = new Border { Child = t, Background = WC.Clear, Padding = new Thickness(2f, 2f, 2f, 2f), VerticalAlignment = VerticalAlignment.Center };
+                        Click(cb, () => { try { OpenSoPicker(c, AeLabel("Target", Enum.ToObject(_tAeCat, cc)) + " (" + Loc.T("so.pk.colWho") + ")", rows, new[] { cc }, true, true, cb); } catch (Exception ex) { Trace("so cat click: " + ex); } });
+                        cb.MouseRightButtonUp += (s, e) => { try { SoSetColumn(c, rows, new[] { cc }, SoNone); } catch (Exception ex) { Trace("so cat reset: " + ex); } e.Handled = true; };
+                        Hover(cb, null, WC.BtnHover);
+                        SetTipWrap(cb, Loc.T("tgt." + cat) + "\n" + Loc.T("so.pk.catTip"));
+                        Grid.SetColumn(cb, col++); head.Children.Add(cb);
                     }
             }
             head.Margin = new Thickness(0f, 2f, 14f, 2f);
@@ -1244,7 +1309,7 @@ namespace AlternativeWeaponsControl
                     var bt = new Border { Child = sp, Padding = new Thickness(8f, 3f, 10f, 3f), Margin = new Thickness(0f, 0f, 6f, 0f), Background = WC.B(on ? WC.Sel : WC.BtnBg),
                                           BorderBrush = WC.B(WC.BtnLine), BorderThickness = new Thickness(1f), CornerRadius = new CornerRadius(3f) };
                     SetTip(bt, Loc.T("pick." + UncoveredNames[k].ToLowerInvariant()));
-                    if (!on) Hover(bt, WC.BtnBg, WC.BtnHover);
+                    Hover(bt, on ? (Color?)WC.Sel : WC.BtnBg, on ? WC.SelHover : WC.BtnHover);   // the chosen one answers the mouse with the lighter colour too
                     Click(bt, () => { SoSetUncovered(c.Set, AllDomains(), idx); SoChanged(c); });
                     opts.Children.Add(bt);
                 }
@@ -1260,7 +1325,7 @@ namespace AlternativeWeaponsControl
         static StackPanel SoHelp(bool side)
         {
             var sp = new StackPanel();
-            foreach (var hk in new[] { "so.hint", "so.hintClick", "so.hintMarks", "so.hintUnlisted", "so.hintShift" })
+            foreach (var hk in new[] { "so.hint", "so.hintClick", "so.hintSd", "so.hintMarks", "so.hintUnlisted", "so.hintShift" })
             {
                 var t = T(hk == "so.hint" || hk == "so.hintClick" ? Loc.F(hk, SoArgs()) : Loc.T(hk), side ? WC.Sub : WC.Dim2, side ? 12.5f : 12.5f); t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0f, side ? 0f : 3f, 0f, side ? 10f : 0f);
                 sp.Children.Add(t);
@@ -1509,7 +1574,11 @@ namespace AlternativeWeaponsControl
                         ci++;
                     }
             }
-            return g;
+            // the row's own strip: a faint white under the mouse, the way the rows of the Weapons tab read; the transparent rest colour keeps the
+            // bands of the open domains visible (the strip lays over them while the mouse is on the row, and gives way when it leaves)
+            var row = new Border { Child = g, Background = WC.Clear };
+            Hover(row, null, WC.RowHover);
+            return row;
         }
 
         /// <summary>The reference (encyclopedia) of an ammunition type as the Weapons tab opens it: the weapon information window of its museum entry (no unit needed - also for weapons that are not in the mission).</summary>
@@ -1553,7 +1622,9 @@ namespace AlternativeWeaponsControl
             if (state != 2)
             {
                 int lv = level == SoNone ? SoOff : level;
-                sb.Append('\n').Append(Loc.F("so.lvlDesc." + lv, a)).Append('\n').Append(Mk('k', state == 0 ? Loc.T("so.tipSet") : state == 1 ? Loc.T("so.tipAbove") : Loc.T("so.tipRules")));
+                sb.Append('\n').Append(Loc.F("so.lvlDesc." + SoLvlOf(lv), a));
+                if (SoIsSd(lv)) sb.Append('\n').Append(Mk('k', Loc.T("so.sdDesc")));
+                sb.Append('\n').Append(Mk('k', state == 0 ? Loc.T("so.tipSet") : state == 1 ? Loc.T("so.tipAbove") : Loc.T("so.tipRules")));
                 sb.Append('\n').Append(Mk('k', SoRuleNosText(c, rows, cats)));
                 sb.Append("\n\n").Append(Loc.F("so.tipClick", a));
                 return sb.ToString();
@@ -1607,6 +1678,7 @@ namespace AlternativeWeaponsControl
             var chip = SoMixedChip(state, level, aS, aF, vars);
             chip.HorizontalAlignment = HorizontalAlignment.Center;
             var b = new Border { Child = chip, Background = WC.Clear, HorizontalAlignment = HorizontalAlignment.Center };
+            Hover(b, null, WC.BtnHover);   // the cell lights up under the mouse: the circle reads as the button it is (as the chips of the Weapons tab)
             SetTipWrap(b, SoCellTip(c, who, rows, cats, state, level));
             c.Upd.Add(() =>
             {
@@ -1615,7 +1687,7 @@ namespace AlternativeWeaponsControl
                 var ch = SoMixedChip(st, lv, s1, s2, vs); ch.HorizontalAlignment = HorizontalAlignment.Center;
                 b.Child = ch; SetTipWrap(b, SoCellTip(c, who, rows, cats, st, lv));
             });
-            b.MouseLeftButtonUp += (s, e) => { try { SoClick(c, rows, cats, false, group); } catch (Exception ex) { Trace("so click: " + ex); } e.Handled = true; };
+            b.MouseLeftButtonUp += (s, e) => { try { OpenSoPicker(c, who + " (" + SoCatNames(cats) + ")", rows, cats, group, false, b); } catch (Exception ex) { Trace("so click: " + ex); } e.Handled = true; };
             b.MouseRightButtonUp += (s, e) => { try { SoClick(c, rows, cats, true, group); } catch (Exception ex) { Trace("so click: " + ex); } e.Handled = true; };
             b.Cursor = Cursors.Hand;
             return b;
